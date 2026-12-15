@@ -89,8 +89,18 @@ class BaseModule(abc.ABC):
         combine_output: bool = False,
         interactive: bool = False,
         sudo_user: str | None = None,
+        view_output: Callable[[str], None] | None = None,
+        sudo_password: str | None = None,
+        environment: dict[str, str] | None = None,
     ) -> Tuple[int, str, str]:
         """Conveniencia para ejecutar comandos."""
+        if view_output is not None:
+            if not isinstance(command, list):
+                raise TypeError("La salida en la vista requiere una lista de argumentos.")
+            return self.executor.run_in_view(
+                command, use_sudo, view_output,
+                sudo_user=sudo_user, password=sudo_password, environment=environment,
+            )
         if on_terminal_line is not None:
             if not isinstance(command, list):
                 raise TypeError("La salida interactiva requiere una lista de argumentos.")

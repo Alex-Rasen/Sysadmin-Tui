@@ -12,6 +12,10 @@ from typing import Callable, Optional, Tuple
 from src.config import AppConfig
 
 
+class SudoPasswordRequired(RuntimeError):
+    """La operación no se ejecutó porque sudo requiere autenticación."""
+
+
 class CommandExecutor:
     """Envuelve subprocess para ejecutar comandos de forma controlada."""
 
@@ -30,11 +34,12 @@ class CommandExecutor:
 
     def _build_args(
         self, command: str | list[str], use_sudo: bool, sudo_user: str | None = None,
+        *, non_interactive: bool = False,
     ) -> list[str]:
         sudo_args = []
         if use_sudo and self.use_sudo:
             sudo_args = shlex.split(self.sudo_command)
-            if not self.ask_password:
+            if non_interactive or not self.ask_password:
                 sudo_args.append("-n")
             target_user = sudo_user or self.sudo_cfg.get("sudo_user", "root")
             sudo_args.extend(["-u", target_user, "--"])
@@ -73,6 +78,42 @@ class CommandExecutor:
             return 124, "", "Timeout expirado"
         except FileNotFoundError as e:
             return 127, "", str(e)
+
+    def run_in_view(
+        self, command: list[str], use_sudo: bool, on_line: Callable[[str], None],
+        *, sudo_user: str | None = None, password: str | None = None,
+        environment: dict[str, str] | None = None,
+    ) -> Tuple[int, str, str]:
+        """Entrega la salida incremental sin ceder la terminal a un proceso hijo."""
+        env = {**os.environ, "LC_ALL": "C", **(environment or {})}
+        elevated = use_sudo and self.use_sudo
+        if elevated and password is not None and self.ask_password:
+            # La contraseña se envía sólo a sudo -v. Ningún script de APT recibe ese stdin.
+            validation = subprocess.run(
+                [*shlex.split(self.sudo_command), "-S", "-p", "", "-u", sudo_user or "root", "-v"],
+                input=f"{password}\n", capture_output=True, text=True, env=env,
+            )
+            if validation.returncode:
+                return validation.returncode, "", validation.stderr.strip() or "Sudo rechazó la autenticación."
+
+        args = self._build_args(command, use_sudo, sudo_user, non_interactive=True)
+        if elevated and environment:
+            separator = len(args) - len(command) - 1
+            args[separator:separator] = [f"{key}={value}" for key, value in environment.items()]
+        output = []
+        with subprocess.Popen(
+            args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, errors="replace", env=env,
+        ) as process:
+            for line in process.stdout:
+                line = line.rstrip("\r\n")
+                output.append(line)
+                on_line(line)
+            code = process.wait()
+        text = "\n".join(output)
+        if elevated and self.ask_password and password is None and code == 1 and text.strip() == "sudo: a password is required":
+            raise SudoPasswordRequired()
+        return (code, "", text) if code else (code, text, "")
 
     def run_quiet(self, command: str, use_sudo: bool = False, check: bool = False,
                   timeout: Optional[int] = None) -> Optional[str]:

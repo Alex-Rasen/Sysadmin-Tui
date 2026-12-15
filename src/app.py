@@ -30,7 +30,7 @@ from src.modules.base import ModuleRegistry, BaseModule
 from src.modules.form_choices import (
     EDITABLE_CHOICES, MULTIPLE_CHOICES, PATH_FIELDS, choice_label, load_choices,
 )
-from src.ui.screens import PathPicker
+from src.ui.screens import PackageOperationScreen, PathPicker
 from src.utils.system import list_active_services
 
 
@@ -690,22 +690,29 @@ class SysAdminApp(App):
             if not button.disabled:
                 self._run_container_image_action("run_image", params, button)
             return
+        if self.current_module.name == "packages":
+            self.push_screen(
+                PackageOperationScreen(self.current_module, self.current_action, params),
+                self._show_package_results,
+            )
+            return
         try:
             if self.current_module.name == "network" and self.current_action == "vpn_connect":
                 params["interactive"] = True
             result = self.current_module.execute_action(self.current_action, params) or ""
-            if self.current_module.name == "packages" and self.current_action == "search":
-                options = self.current_module.search_results(result)
-                if options:
-                    await self._show_form("install", package_options=options)
-                else:
-                    await self._show_result("No se encontraron paquetes.", raw=True)
-                return
             success = not result.startswith(("Error:", "Error ("))
-            raw = not success or self.current_action.startswith("logs") or self.current_module.name == "packages"
+            raw = not success or self.current_action.startswith("logs")
             await self._show_result(result, success=success, raw=raw)
         except Exception as e:
             await self._show_result(str(e), success=False, raw=True)
+
+    async def _show_package_results(self, options: list[tuple[str, str]] | None) -> None:
+        if options is None:
+            return
+        if options:
+            await self._show_form("install", package_options=options)
+        else:
+            self.notify("No se encontraron paquetes.")
 
     async def _show_result(self, result: str, success: bool = True, *, raw: bool = False) -> None:
         """Muestra el resultado de una accion en controles GUI."""
