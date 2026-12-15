@@ -10,7 +10,7 @@ import re
 from typing import Optional, Dict, Any, List
 from textual.timer import Timer
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, Vertical, ScrollableContainer
+from textual.containers import Horizontal, ItemGrid, Vertical, ScrollableContainer
 from textual.widgets import Header, Footer, Static, ListView, ListItem, Label, Input, Button, DataTable
 from textual.binding import Binding
 
@@ -72,12 +72,16 @@ class SysAdminApp(App):
         height: auto;
         margin-bottom: 1;
         width: 100%;
+        grid-gutter: 1;
     }
     .action-grid Button {
         width: 100%;
+        text-wrap: wrap;
+        text-overflow: fold;
+    }
+    #content_scroll Button {
         min-width: 0;
-        padding: 0 1;
-        margin: 0 0 1 0;
+        max-width: 100%;
     }
     .status-panel {
         border: round $primary;
@@ -226,17 +230,17 @@ class SysAdminApp(App):
             await self._mount_container_images(content)
 
         await content.mount(Static("Acciones", classes="section-title"))
-        actions = Vertical(classes="action-grid")
+        actions = ItemGrid(classes="action-grid", min_column_width=24)
         await content.mount(actions)
         for action_name, action_def in self.current_module.actions.items():
             desc = action_def.get("description", action_name)
             await actions.mount(self._compact_button(desc, id=f"action_{action_name}"))
-        await content.mount(self._compact_button("Detalle del servicio seleccionado", id="btn_service_detail", variant="primary"))
+        await actions.mount(self._compact_button("Detalle del servicio seleccionado", id="btn_service_detail", variant="primary"))
         table.focus()
 
     async def _mount_performance_dashboard(self, content: ScrollableContainer) -> None:
         await content.mount(Static("Visor de tareas", classes="section-title"))
-        actions = Vertical(id="process_actions", classes="action-grid")
+        actions = ItemGrid(id="process_actions", classes="action-grid", min_column_width=16)
         await content.mount(actions)
         await actions.mount(self._compact_button("CPU", id="sort_cpu", variant="primary" if self.process_sort_by == "cpu" else "default"))
         await actions.mount(self._compact_button("RAM", id="sort_ram", variant="primary" if self.process_sort_by == "ram" else "default"))
@@ -253,7 +257,7 @@ class SysAdminApp(App):
         table.focus()
 
         await content.mount(Static("Acciones", classes="section-title"))
-        module_actions = Vertical(classes="action-grid")
+        module_actions = ItemGrid(classes="action-grid", min_column_width=24)
         await content.mount(module_actions)
         for action_name, action_def in self.current_module.actions.items():
             if action_name in {"process_viewer", "terminate_process"}:
