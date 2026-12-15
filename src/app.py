@@ -54,16 +54,27 @@ class SysAdminApp(App):
     TITLE = "SysAdmin TUI"
     SUB_TITLE = "Panel de administracion de servidores Linux"
     CSS = """
+    Screen {
+        background: #0b1118;
+        color: #e7eef7;
+    }
+    Header, Footer {
+        background: #0e1721;
+        color: #91a3b7;
+    }
     #sidebar {
         width: 25%;
         max-width: 30;
-        border-right: solid $primary;
+        background: #0d1721;
+        border-right: solid #26384a;
         height: 100%;
+        padding: 1 0;
     }
     #content {
         width: 75%;
         height: 100%;
-        padding: 1;
+        padding: 1 2;
+        background: #0b1118;
     }
     #module_list {
         height: 100%;
@@ -123,7 +134,8 @@ class SysAdminApp(App):
         max-width: 100%;
     }
     .status-panel {
-        border: round $primary;
+        border: round #26384a;
+        background: #111b26;
         padding: 1;
         margin-bottom: 1;
     }
@@ -131,8 +143,8 @@ class SysAdminApp(App):
         text-align: center;
         text-style: bold;
         padding: 1;
-        background: $primary;
-        color: $text;
+        background: #123b60;
+        color: #e7eef7;
     }
     .content-title {
         text-align: center;
@@ -140,6 +152,8 @@ class SysAdminApp(App):
         margin-bottom: 1;
     }
     .form-container {
+        background: #111b26;
+        border: round #26384a;
         padding: 1;
     }
     .form-field {
@@ -151,6 +165,24 @@ class SysAdminApp(App):
     }
     Button {
         padding: 0 1;
+    }
+    ListItem {
+        color: #a9b8c8;
+        padding: 0 1;
+    }
+    ListItem.--highlight {
+        background: #123b60;
+        color: #ffffff;
+    }
+    DataTable {
+        background: #111b26;
+        border: round #26384a;
+    }
+    .content-title {
+        color: #e7eef7;
+        background: #111b26;
+        border-bottom: solid #26384a;
+        padding: 1;
     }
     """
 

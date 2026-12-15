@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SysAdmin TUI · Panel de administración Linux</title>
+<style>
+:root{
+  --bg:#0b1118;--panel:#111b26;--panel2:#152231;--line:#26384a;--text:#e7eef7;
+  --muted:#91a3b7;--blue:#1688e8;--blue2:#0c65b6;--green:#25c28a;--yellow:#e7b34b;
+  --red:#e45b73;--purple:#9a85ed;--radius:12px;--shadow:0 12px 30px #0005;
+}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input,select{font:inherit}button{cursor:pointer}
+.app{min-height:100vh;display:grid;grid-template-columns:248px 1fr}
+.sidebar{background:#0d1721;border-right:1px solid var(--line);padding:20px 14px;display:flex;flex-direction:column;gap:22px}
+.brand{display:flex;align-items:center;gap:11px;padding:3px 8px 18px;border-bottom:1px solid var(--line)}
+.logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(145deg,#1595fa,#07549a);display:grid;place-items:center;font-weight:900;font-size:18px;box-shadow:0 5px 18px #087bd855}
+.brand strong{display:block;font-size:14px;letter-spacing:.07em}.brand small{color:var(--muted);font-size:11px}
+.group-label{color:#64788d;font-size:10px;font-weight:800;letter-spacing:.13em;padding:0 10px;margin-bottom:7px}
+.nav{display:grid;gap:4px}.nav button{border:0;background:transparent;color:#a9b8c8;text-align:left;padding:10px 11px;border-radius:8px;display:flex;align-items:center;gap:12px;transition:.18s}
+.nav button:hover{background:#172838;color:white}.nav button.active{background:#123b60;color:#fff;box-shadow:inset 3px 0 var(--blue)}
+.ico{width:18px;text-align:center;color:#81a9ca;font-size:15px}.nav .badge{margin-left:auto;background:#26394b;color:#a9c9e6;padding:2px 7px;border-radius:20px;font-size:10px}
+.side-bottom{margin-top:auto;background:#122131;border:1px solid var(--line);padding:13px;border-radius:10px}
+.hostline{display:flex;align-items:center;justify-content:space-between;font-size:12px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:6px;box-shadow:0 0 9px #25c28a88}
+.side-bottom small{color:var(--muted);display:block;margin-top:7px;font-size:11px}
+main{min-width:0}.topbar{height:68px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 30px;background:#0e1721;position:sticky;top:0;z-index:5}
+.crumb{color:var(--muted);font-size:12px}.crumb b{color:var(--text);font-weight:600}.top-actions{display:flex;align-items:center;gap:10px}
+.iconbtn,.outline{background:#142333;border:1px solid var(--line);color:#cbd8e5;border-radius:8px;padding:8px 11px}
+.avatar{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:#20486c;color:#d9edff;font-weight:700}
+.content{max-width:1600px;margin:auto;padding:26px 30px 40px}
+.heading{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:22px}
+h1{font-size:24px;margin:0 0 5px;letter-spacing:-.03em}.sub{color:var(--muted);font-size:13px}.heading-actions{display:flex;gap:9px;flex-wrap:wrap}
+.primary{background:var(--blue);border:1px solid var(--blue);color:white;border-radius:8px;padding:9px 14px;font-weight:650}.primary:hover{background:#0876d0}
+.danger{background:#3b1d2a;border:1px solid #733348;color:#ff9aad;border-radius:8px;padding:8px 12px}
+.grid{display:grid;gap:16px}.stats{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:17px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);min-width:0}
+.stat{padding:17px 18px}.stat-head{display:flex;justify-content:space-between;color:var(--muted);font-size:12px}.stat-icon{width:30px;height:30px;border-radius:9px;background:#19334a;display:grid;place-items:center;color:#79bfff}
+.stat-value{font-size:27px;font-weight:750;letter-spacing:-.04em;margin:8px 0 3px}.stat-foot{font-size:11px;color:var(--muted)}.good{color:var(--green)}.warn{color:var(--yellow)}
+.middle{grid-template-columns:minmax(0,1.7fr) minmax(290px,1fr);margin-bottom:17px}
+.card-title{padding:16px 18px 12px;display:flex;justify-content:space-between;align-items:center;gap:12px}.card-title h2{font-size:14px;margin:0}.card-title p{color:var(--muted);font-size:11px;margin:3px 0 0}
+.select{background:#0e1924;border:1px solid var(--line);color:#cbd8e5;border-radius:7px;padding:7px 9px;font-size:11px}
+.chart-wrap{padding:0 17px 15px}.chart{width:100%;height:175px;display:block}.chart-labels{display:flex;justify-content:space-between;color:#71869a;font-size:10px;padding:0 3px}
+.meter-list{padding:2px 18px 18px;display:grid;gap:17px}.meter-top{display:flex;justify-content:space-between;font-size:12px;margin-bottom:7px}.meter-top span:last-child{font-weight:700}.track{height:7px;background:#253545;border-radius:10px;overflow:hidden}.fill{height:100%;border-radius:10px;background:var(--blue)}.fill.green{background:var(--green)}.fill.yellow{background:var(--yellow)}.fill.purple{background:var(--purple)}
+.disk-info{display:flex;justify-content:space-between;color:var(--muted);font-size:10px;margin-top:5px}
+.lower{grid-template-columns:minmax(0,1.65fr) minmax(280px,1fr)}
+.toolbar{display:flex;gap:8px;align-items:center}.search{background:#0d1822;border:1px solid var(--line);border-radius:7px;padding:8px 10px;color:var(--text);width:180px;font-size:11px}
+.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th{text-align:left;color:#7f94a9;font-size:10px;letter-spacing:.06em;font-weight:700;padding:11px 14px;background:#0e1822}td{padding:12px 14px;border-top:1px solid #203142;font-size:11px;color:#c7d3df}tbody tr:hover{background:#162737}.proc{font-weight:650;color:#e5edf5}.pill{padding:3px 7px;border-radius:20px;font-size:10px;background:#193c32;color:#72dfb4}.pill.blue{background:#183b5b;color:#84c8ff}.pill.yellow{background:#44371e;color:#f1c66d}
+.row-actions{color:#82bfff;background:none;border:0;font-size:11px}
+.services{padding:0 17px 16px;display:grid;gap:0}.service{display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-bottom:1px solid #203142}.service:last-child{border:0}.service-name{font-size:12px;font-weight:650}.service-desc{font-size:10px;color:var(--muted);margin-top:2px}.service-right{display:flex;align-items:center;gap:10px}
+.toggle{width:31px;height:17px;background:#35485a;border-radius:20px;border:0;padding:2px;display:flex;justify-content:flex-start}.toggle:after{content:"";width:13px;height:13px;background:#a8b7c5;border-radius:50%;display:block}.toggle.on{background:#126eaa;justify-content:flex-end}.toggle.on:after{background:white}
+.quick{margin-top:17px}.quick-grid{padding:0 17px 17px;display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.quick button{background:#142536;border:1px solid #294158;color:#c9d9e8;text-align:left;border-radius:8px;padding:11px;font-size:11px}.quick button:hover{border-color:#268ce0;background:#17334b}.quick button span{display:block;color:#78bfff;font-size:16px;margin-bottom:6px}
+.footer{display:flex;justify-content:space-between;color:#63788c;font-size:10px;padding:20px 2px}
+.toast{position:fixed;right:22px;bottom:22px;background:#173b32;border:1px solid #27795f;color:#b7f5dc;padding:12px 16px;border-radius:9px;box-shadow:var(--shadow);opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none;z-index:20}.toast.show{opacity:1;transform:translateY(0)}
+.modal-back{display:none;position:fixed;inset:0;background:#03080dc9;z-index:15;place-items:center;padding:20px}.modal-back.show{display:grid}.modal{width:min(560px,100%);background:#111d29;border:1px solid #34506a;border-radius:13px;box-shadow:var(--shadow);padding:20px}.modal h3{margin:0 0 7px}.modal p{color:var(--muted);font-size:12px}.terminal{background:#071018;border:1px solid #263c4e;border-radius:8px;padding:14px;color:#9ee6c7;font:12px/1.7 ui-monospace,monospace;margin:14px 0;min-height:100px}.modal-actions{display:flex;justify-content:flex-end;gap:8px}
+@media(max-width:1100px){.app{grid-template-columns:210px 1fr}.stats{grid-template-columns:repeat(2,1fr)}.middle,.lower{grid-template-columns:1fr}}
+@media(max-width:720px){.app{display:block}.sidebar{display:none}.topbar{padding:0 16px}.content{padding:20px 14px}.heading{display:block}.heading-actions{margin-top:15px}.stats{gap:10px}.stat{padding:13px}.stat-value{font-size:22px}.topbar .crumb{display:none}.search{width:130px}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="sidebar">
+  <div class="brand"><div class="logo">S</div><div><strong>SYSADMIN TUI</strong><small>Linux server manager</small></div></div>
+  <div><div class="group-label">GENERAL</div><nav class="nav">
+    <button class="active" data-page="Rendimiento"><span class="ico">▦</span>Rendimiento</button>
+    <button data-page="Contenedores"><span class="ico">▣</span>Contenedores <span class="badge">4</span></button>
+    <button data-page="Servicios web"><span class="ico">⌘</span>Servicios web</button>
+    <button data-page="Firewall"><span class="ico">⬡</span>Firewall</button>
+    <button data-page="Redes"><span class="ico">⌁</span>Redes</button>
+    <button data-page="Bases de datos"><span class="ico">▤</span>Bases de datos</button>
+    <button data-page="APIs y microservicios"><span class="ico">⛓</span>APIs y microservicios</button>
+    <button data-page="Almacenamiento"><span class="ico">▱</span>Almacenamiento</button>
+    <button data-page="Supervisión"><span class="ico">◉</span>Supervisión</button>
+    <button data-page="Automatización"><span class="ico">⚙</span>Automatización</button>
+  </nav></div>
+  <div><div class="group-label">SISTEMA</div><nav class="nav">
+    <button data-page="Usuarios y permisos"><span class="ico">♙</span>Usuarios y permisos</button>
+    <button data-page="Actualizaciones"><span class="ico">↻</span>Actualizaciones</button>
+    <button data-page="Copias de seguridad"><span class="ico">◫</span>Copias de seguridad</button>
+    <button data-page="Virtualización"><span class="ico">▧</span>Virtualización</button>
+    <button data-page="Auditoría"><span class="ico">≡</span>Auditoría</button>
+  </nav></div>
+  <div class="side-bottom"><div class="hostline"><b>servidor-prod-01</b><span><i class="dot"></i>Online</span></div><small>Ubuntu Server 24.04 LTS · x86_64<br>10.0.0.10 · Uptime 18d 06h 42m</small></div>
+</aside>
+<main>
+<header class="topbar"><div class="crumb">Infraestructura&nbsp; / &nbsp;<b id="crumb">Rendimiento</b></div><div class="top-actions"><button class="iconbtn" id="refresh">↻ Actualizar</button><button class="iconbtn" id="alerts">♧ <span style="color:#f0bd58">2</span></button><div class="avatar">SA</div></div></header>
+<div class="content">
+  <div class="heading"><div><h1 id="page-title">Rendimiento del servidor</h1><div class="sub">Vista general de recursos, procesos y estado de los servicios.</div></div><div class="heading-actions"><button class="outline" id="export">↓ Exportar informe</button><button class="primary" id="terminal-open">⌁ Abrir terminal</button></div></div>
+  <section class="grid stats">
+    <div class="card stat"><div class="stat-head">CPU <span class="stat-icon">⌁</span></div><div class="stat-value">18.2<span style="font-size:14px">%</span></div><div class="stat-foot"><span class="good">↓ 4.3%</span> respecto a hace 5 min</div></div>
+    <div class="card stat"><div class="stat-head">Memoria RAM <span class="stat-icon">▤</span></div><div class="stat-value">5.8<span style="font-size:14px"> GB</span></div><div class="stat-foot">de 16 GB · <span class="good">36.2% utilizado</span></div></div>
+    <div class="card stat"><div class="stat-head">Almacenamiento <span class="stat-icon">▱</span></div><div class="stat-value">214<span style="font-size:14px"> GB</span></div><div class="stat-foot">de 500 GB · <span class="warn">42.8% utilizado</span></div></div>
+    <div class="card stat"><div class="stat-head">Red <span class="stat-icon">⌁</span></div><div class="stat-value">86.4<span style="font-size:14px"> Mbps</span></div><div class="stat-foot">↓ 12.8 Mbps · tráfico entrante</div></div>
+  </section>
+  <section class="grid middle">
+    <div class="card"><div class="card-title"><div><h2>Uso de recursos</h2><p>Actividad del sistema en tiempo real</p></div><select class="select" id="period"><option>Últimos 60 minutos</option><option>Últimas 24 horas</option><option>Últimos 7 días</option></select></div><div class="chart-wrap"><canvas class="chart" id="chart"></canvas><div class="chart-labels"><span>Hace 60 min</span><span>Hace 45 min</span><span>Hace 30 min</span><span>Hace 15 min</span><span>Ahora</span></div></div></div>
+    <div class="card"><div class="card-title"><div><h2>Consumo por recurso</h2><p>Capacidad total del servidor</p></div><span class="pill">Saludable</span></div><div class="meter-list">
+      <div><div class="meter-top"><span>CPU · 8 vCPU</span><span>18.2%</span></div><div class="track"><div class="fill" style="width:18.2%"></div></div></div>
+      <div><div class="meter-top"><span>RAM · 16 GB</span><span>36.2%</span></div><div class="track"><div class="fill green" style="width:36.2%"></div></div></div>
+      <div><div class="meter-top"><span>Disco · 500 GB</span><span>42.8%</span></div><div class="track"><div class="fill yellow" style="width:42.8%"></div></div><div class="disk-info"><span>/dev/sda1 · ext4</span><span>214 / 500 GB</span></div></div>
+      <div><div class="meter-top"><span>Swap · 4 GB</span><span>8.0%</span></div><div class="track"><div class="fill purple" style="width:8%"></div></div></div>
+      <div><div class="meter-top"><span>Temperatura CPU</span><span>48 °C</span></div><div class="track"><div class="fill green" style="width:48%"></div></div></div>
+    </div></div>
+  </section>
+  <section class="grid lower">
+    <div class="card"><div class="card-title"><div><h2>Procesos activos</h2><p>Procesos con mayor consumo de recursos</p></div><div class="toolbar"><input class="search" id="process-search" placeholder="Buscar proceso…"><button class="outline" id="process-refresh">↻</button></div></div>
+      <div class="table-wrap"><table><thead><tr><th>PID</th><th>USUARIO</th><th>PROCESO</th><th>CPU</th><th>RAM</th><th>ESTADO</th><th></th></tr></thead><tbody id="processes">
+      <tr><td>9223</td><td>alex</td><td class="proc">cursor --type=renderer</td><td>18.2%</td><td>357 MB</td><td><span class="pill blue">Activo</span></td><td><button class="row-actions kill">Terminar</button></td></tr>
+      <tr><td>10647</td><td>root</td><td class="proc">python3 /usr/local/bin/sysadmin</td><td>17.1%</td><td>78 MB</td><td><span class="pill">Activo</span></td><td><button class="row-actions kill">Terminar</button></td></tr>
+      <tr><td>9636</td><td>alex</td><td class="proc">cursor --type=utility</td><td>13.5%</td><td>308 MB</td><td><span class="pill blue">Activo</span></td><td><button class="row-actions kill">Terminar</button></td></tr>
+      <tr><td>9614</td><td>alex</td><td class="proc">node --worker</td><td>11.1%</td><td>240 MB</td><td><span class="pill blue">Activo</span></td><td><button class="row-actions kill">Terminar</button></td></tr>
+      <tr><td>9118</td><td>alex</td><td class="proc">systemd --user</td><td>10.7%</td><td>229 MB</td><td><span class="pill">Activo</span></td><td><button class="row-actions kill">Terminar</button></td></tr>
+      </tbody></table></div></div>
+    <div>
+      <div class="card"><div class="card-title"><div><h2>Servicios del sistema</h2><p>Estado de servicios esenciales</p></div><button class="row-actions" id="all-services">Ver todos →</button></div><div class="services">
+        <div class="service"><div><div class="service-name">Nginx</div><div class="service-desc">Servidor web · puerto 80/443</div></div><div class="service-right"><span class="pill">Activo</span><button class="toggle on" aria-label="Nginx"></button></div></div>
+        <div class="service"><div><div class="service-name">Docker</div><div class="service-desc">Contenedores · engine</div></div><div class="service-right"><span class="pill">Activo</span><button class="toggle on" aria-label="Docker"></button></div></div>
+        <div class="service"><div><div class="service-name">PostgreSQL</div><div class="service-desc">Base de datos · puerto 5432</div></div><div class="service-right"><span class="pill">Activo</span><button class="toggle on" aria-label="PostgreSQL"></button></div></div>
+        <div class="service"><div><div class="service-name">Redis</div><div class="service-desc">Caché · puerto 6379</div></div><div class="service-right"><span class="pill yellow">Detenido</span><button class="toggle" aria-label="Redis"></button></div></div>
+      </div></div>
+      <div class="card quick"><div class="card-title"><div><h2>Acciones rápidas</h2><p>Herramientas de administración</p></div></div><div class="quick-grid">
+        <button data-action="Información de swap"><span>▤</span>Información de swap</button><button data-action="Monitor de procesos (top)"><span>⌁</span>Monitor de procesos</button>
+        <button data-action="Parámetros sysctl"><span>⚙</span>Parámetros sysctl</button><button data-action="Optimización gaming"><span>◈</span>Optimización gaming</button>
+        <button data-action="Firewall y puertos"><span>⬡</span>Firewall y puertos</button><button data-action="Crear copia de seguridad"><span>◫</span>Crear backup</button>
+      </div></div>
+    </div>
+  </section>
+  <div class="footer"><span>SysAdmin TUI · Panel de administración Linux</span><span>Última actualización: <b id="updated">hace unos segundos</b> · Mockup visual, datos de ejemplo</span></div>
+</div>
+</main>
+</div>
+<div class="toast" id="toast"></div>
+<div class="modal-back" id="modal"><div class="modal"><h3 id="modal-title">Terminal del servidor</h3><p id="modal-desc">Consola de demostración. Las acciones no ejecutan comandos reales.</p><div class="terminal" id="terminal-content">alex@servidor-prod-01:~$ systemctl status nginx<br>● nginx.service - A high performance web server<br>   Active: <b style="color:#5de0a8">active (running)</b></div><div class="modal-actions"><button class="outline" id="modal-close">Cerrar</button><button class="primary" id="modal-ok">Entendido</button></div></div></div>
+<script>
+const $=s=>document.querySelector(s);
+function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2600)}
+function modal(title,desc,content){$('#modal-title').textContent=title;$('#modal-desc').textContent=desc;$('#terminal-content').innerHTML=content;$('#modal').classList.add('show')}
+$('#modal-close').onclick=$('#modal-ok').onclick=()=>$('#modal').classList.remove('show');
+$('#terminal-open').onclick=()=>modal('Terminal del servidor','Consola simulada para el prototipo. No se ejecutan comandos reales.','<span style="color:#9ee6c7">alex@servidor-prod-01:~$</span> <span style="color:#fff">hostnamectl</span><br> Static hostname: servidor-prod-01<br> Operating System: Ubuntu 24.04 LTS<br> Kernel: Linux 6.8.0<br> Architecture: x86-64<br><br><span style="color:#9ee6c7">alex@servidor-prod-01:~$</span> <span style="color:#8ca0b5">_</span>');
+document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.nav button').forEach(x=>x.classList.remove('active'));b.classList.add('active');const p=b.dataset.page;$('#crumb').textContent=p;$('#page-title').textContent=p==='Rendimiento'?'Rendimiento del servidor':p;toast('Vista seleccionada: '+p+' · contenido de muestra');}));
+$('#refresh').onclick=$('#process-refresh').onclick=()=>{ $('#updated').textContent='ahora';toast('Datos de demostración actualizados'); };
+$('#alerts').onclick=()=>modal('Centro de notificaciones','Alertas de ejemplo del servidor.','<b style="color:#f1c66d">● Disco /var al 78%</b><br>Revisa el crecimiento de los logs.<br><br><b style="color:#f1c66d">● Actualizaciones disponibles</b><br>Hay 6 paquetes pendientes de actualización.');
+$('#export').onclick=()=>toast('Informe de ejemplo preparado para exportación');
+$('#all-services').onclick=()=>toast('Abriendo inventario completo de servicios');
+document.querySelectorAll('.quick button').forEach(b=>b.onclick=()=>modal(b.dataset.action,'Acción de demostración. En una implementación real se solicitarían permisos y confirmación.','<span style="color:#9ee6c7">alex@servidor-prod-01:~$</span> '+b.dataset.action+'<br><br><span style="color:#f1c66d">Vista previa disponible en el panel real.</span>'));
+document.querySelectorAll('.toggle').forEach(b=>b.onclick=()=>{b.classList.toggle('on');const pill=b.parentElement.querySelector('.pill');const on=b.classList.contains('on');pill.textContent=on?'Activo':'Detenido';pill.className='pill'+(on?'':' yellow');toast('Estado visual actualizado: '+b.getAttribute('aria-label'));});
+document.querySelectorAll('.kill').forEach(b=>b.onclick=()=>{const row=b.closest('tr');const name=row.querySelector('.proc').textContent;if(confirm('¿Simular la finalización de "'+name+'"?')){row.remove();toast('Proceso retirado de la tabla de muestra');}});
+$('#process-search').addEventListener('input',e=>{const q=e.target.value.toLowerCase();document.querySelectorAll('#processes tr').forEach(r=>r.style.display=r.textContent.toLowerCase().includes(q)?'':'none');});
+const canvas=$('#chart'),ctx=canvas.getContext('2d');
+function drawChart(){const dpr=devicePixelRatio||1,w=canvas.clientWidth,h=canvas.clientHeight;canvas.width=w*dpr;canvas.height=h*dpr;ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);
+ for(let i=0;i<4;i++){let y=12+i*(h-24)/3;ctx.strokeStyle='#26394a';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
+ const series=[{c:'#2599f2',base:36,amp:18,phase:1},{c:'#27c995',base:95,amp:17,phase:4}];
+ series.forEach(s=>{ctx.beginPath();for(let x=0;x<=w;x+=3){let v=s.base+Math.sin(x/37+s.phase)*s.amp+Math.sin(x/13+s.phase)*5+Math.sin(x/7)*2;let y=h-v/130*h;if(x===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}ctx.strokeStyle=s.c;ctx.lineWidth=2;ctx.stroke();});
+ ctx.font='10px system-ui';ctx.fillStyle='#2599f2';ctx.fillText('CPU',8,13);ctx.fillStyle='#27c995';ctx.fillText('RAM',42,13);
+}
+window.addEventListener('resize',drawChart);drawChart();
+</script>
+</body></html>

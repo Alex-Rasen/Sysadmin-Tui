@@ -2,9 +2,13 @@
 Modulo de rendimiento y tuning.
 """
 import os
+import shlex
 from typing import Any, Dict, List
 
 from src.modules.base import BaseModule, ModuleRegistry
+
+
+TURBO_STATE_FILE = "/var/tmp/sysadmin-tui-gaming-turbo.services"
 
 
 class Module(BaseModule):
@@ -17,7 +21,69 @@ class Module(BaseModule):
         "sysctl_set": {"description": "Establecer parametro sysctl", "params": {"key": "str", "value": "str"}},
         "swap_info": {"description": "Informacion de swap", "params": {}},
         "top": {"description": "Monitor de procesos en tiempo real (top)", "params": {}},
+        "gaming_turbo_plan": {
+            "description": "Vista previa de servicios que se detendrian para gaming",
+            "params": {"extra_services": "str?", "keep_services": "str?"},
+        },
+        "gaming_turbo_on": {
+            "description": "Activar optimizacion turbo para gaming deteniendo servicios prescindibles",
+            "params": {"extra_services": "str?", "keep_services": "str?"},
+        },
+        "gaming_turbo_off": {"description": "Restaurar servicios detenidos por turbo gaming", "params": {}},
     }
+
+    TURBO_STOP_CANDIDATES = {
+        "accounts-daemon.service",
+        "apache2.service",
+        "apport.service",
+        "avahi-daemon.service",
+        "bluetooth.service",
+        "cups.service",
+        "docker.service",
+        "flatpak-system-helper.service",
+        "fwupd.service",
+        "libvirtd.service",
+        "mariadb.service",
+        "mongodb.service",
+        "mysql.service",
+        "nginx.service",
+        "packagekit.service",
+        "podman.service",
+        "postgresql.service",
+        "redis-server.service",
+        "snapd.service",
+        "spice-vdagent.service",
+        "ssh.service",
+        "teamviewerd.service",
+        "thermald.service",
+        "tracker-miner-fs-3.service",
+        "tracker-miner-fs.service",
+        "tuned.service",
+        "upower.service",
+        "whoopsie.service",
+    }
+
+    TURBO_PROTECTED_SERVICES = {
+        "NetworkManager.service",
+        "accounts-daemon.service",
+        "acpid.service",
+        "dbus.service",
+        "display-manager.service",
+        "gdm.service",
+        "getty@tty1.service",
+        "iwd.service",
+        "lightdm.service",
+        "polkit.service",
+        "sddm.service",
+        "systemd-journald.service",
+        "systemd-logind.service",
+        "systemd-resolved.service",
+        "systemd-udevd.service",
+        "wpa_supplicant.service",
+    }
+
+    def _q(self, value) -> str:
+        return shlex.quote(str(value))
 
     def render_summary(self) -> str:
         return "Modulo de rendimiento"
@@ -188,6 +254,119 @@ class Module(BaseModule):
     def action_top(self) -> str:
         # Ejecutar top en modo batch una sola iteracion
         return self.run_command("top -bn1 | head -20")[1]
+
+    def action_gaming_turbo_plan(self, extra_services="", keep_services="") -> str:
+        active_services = self._active_service_units()
+        targets = self._gaming_turbo_targets(active_services, extra_services, keep_services)
+        if not targets:
+            return "No hay servicios prescindibles activos para detener."
+        lines = [
+            "Servicios activos que se detendrian:",
+            *[f"- {service}" for service in targets],
+            "",
+            "Se conservaran servicios criticos de red, sesion grafica, systemd, DNS y autenticacion.",
+        ]
+        return "\n".join(lines)
+
+    def action_gaming_turbo_on(self, extra_services="", keep_services="") -> str:
+        active_services = self._active_service_units()
+        targets = self._gaming_turbo_targets(active_services, extra_services, keep_services)
+        if not targets:
+            return "Turbo gaming no detuvo servicios: no habia candidatos activos."
+
+        stopped: List[str] = []
+        failed: List[str] = []
+        for service in targets:
+            code, out, err = self.run_command(f"systemctl stop {self._q(service)}", use_sudo=True)
+            if code == 0:
+                stopped.append(service)
+            else:
+                failed.append(f"{service}: {(err or out).strip() or 'error desconocido'}")
+
+        if stopped:
+            self._save_turbo_state(stopped)
+
+        summary = []
+        if stopped:
+            summary.append("Turbo gaming activado. Servicios detenidos:")
+            summary.extend(f"- {service}" for service in stopped)
+        if failed:
+            summary.append("\nServicios que no se pudieron detener:")
+            summary.extend(f"- {item}" for item in failed)
+        return "\n".join(summary) if summary else "No se detuvo ningun servicio."
+
+    def action_gaming_turbo_off(self) -> str:
+        services = self._load_turbo_state()
+        if not services:
+            return "No hay servicios registrados para restaurar."
+
+        restored: List[str] = []
+        failed: List[str] = []
+        for service in services:
+            code, out, err = self.run_command(f"systemctl start {self._q(service)}", use_sudo=True)
+            if code == 0:
+                restored.append(service)
+            else:
+                failed.append(f"{service}: {(err or out).strip() or 'error desconocido'}")
+
+        if not failed:
+            try:
+                os.unlink(TURBO_STATE_FILE)
+            except FileNotFoundError:
+                pass
+
+        summary = []
+        if restored:
+            summary.append("Servicios restaurados:")
+            summary.extend(f"- {service}" for service in restored)
+        if failed:
+            summary.append("\nServicios que no se pudieron restaurar:")
+            summary.extend(f"- {item}" for item in failed)
+        return "\n".join(summary) if summary else "No se restauro ningun servicio."
+
+    def _active_service_units(self) -> set[str]:
+        command = "systemctl list-units --type=service --state=active --no-legend --no-pager"
+        code, out, _err = self.run_command(command)
+        if code != 0:
+            return set()
+        services = set()
+        for line in out.splitlines():
+            parts = line.split(None, 1)
+            if parts and parts[0].endswith(".service"):
+                services.add(parts[0])
+        return services
+
+    def _gaming_turbo_targets(self, active_services: set[str], extra_services="", keep_services="") -> List[str]:
+        candidates = set(self.TURBO_STOP_CANDIDATES)
+        candidates.update(self._service_list_param(extra_services))
+        keep = set(self.TURBO_PROTECTED_SERVICES)
+        keep.update(self._service_list_param(keep_services))
+        return sorted(service for service in active_services & candidates if service not in keep)
+
+    def _service_list_param(self, value) -> set[str]:
+        if not value:
+            return set()
+        services = set()
+        for item in str(value).split(","):
+            service = item.strip()
+            if not service:
+                continue
+            services.add(service if service.endswith(".service") else f"{service}.service")
+        return services
+
+    def _save_turbo_state(self, services: List[str]) -> None:
+        existing = self._load_turbo_state()
+        merged = sorted(set(existing + services))
+        content = "\\n".join(merged) + "\\n"
+        command = f"printf %s {self._q(content)} > {self._q(TURBO_STATE_FILE)}"
+        self.run_command(command, use_sudo=True)
+
+    def _load_turbo_state(self) -> List[str]:
+        try:
+            with open(TURBO_STATE_FILE, "r", encoding="utf-8") as state_file:
+                return [line.strip() for line in state_file if line.strip().endswith(".service")]
+        except FileNotFoundError:
+            return []
 
 
 ModuleRegistry.register(Module)

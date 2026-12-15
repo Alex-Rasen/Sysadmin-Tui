@@ -19,6 +19,7 @@ class Module(BaseModule):
         "edit_hosts": {"description": "Mostrar /etc/hosts", "params": {}},
         "ping": {"description": "Hacer ping a un host", "params": {"host": "str"}},
         "traceroute": {"description": "Trazar ruta a un host", "params": {"host": "str"}},
+        "network_details": {"description": "Mostrar detalles de interfaces, rutas y DNS", "params": {}},
         "interface_info": {"description": "Mostrar informacion detallada de una interfaz", "params": {"interface": "str"}},
         "interface_up": {"description": "Activar un dispositivo de red", "params": {"interface": "str"}},
         "interface_down": {"description": "Desactivar un dispositivo de red", "params": {"interface": "str"}},
@@ -41,6 +42,12 @@ class Module(BaseModule):
             "params": {"session": "str?", "config": "str?"},
         },
         "vpn_remove": {"description": "Eliminar una configuracion OpenVPN3", "params": {"config": "str"}},
+        "proxy_status": {"description": "Mostrar configuracion de proxy del sistema", "params": {}},
+        "proxy_set": {
+            "description": "Configurar proxy del sistema con gsettings",
+            "params": {"http": "str?", "https": "str?", "ftp": "str?", "socks": "str?", "no_proxy": "str?"},
+        },
+        "proxy_disable": {"description": "Desactivar proxy del sistema", "params": {}},
     }
 
     def _format_result(self, code: int, out: str, err: str, success_message: str = "") -> str:
@@ -60,12 +67,25 @@ class Module(BaseModule):
             raise RuntimeError(f"La interfaz {interface} no tiene conexion activa en NetworkManager")
         return connection
 
+    def _split_proxy_url(self, url: str) -> tuple[str, str]:
+        value = url.strip()
+        if "://" in value:
+            value = value.split("://", 1)[1]
+        host, _, port = value.rpartition(":")
+        if not host or not port.isdigit():
+            raise ValueError("El proxy debe tener formato host:puerto o esquema://host:puerto")
+        return host, port
+
     def _bool_param(self, value, default: bool = False) -> bool:
         if value is None:
             return default
         if isinstance(value, bool):
             return value
         return str(value).strip().lower() in {"1", "true", "yes", "si", "s", "on"}
+
+    def _gsettings_string(self, value: str) -> str:
+        escaped = str(value).replace("\\", "\\\\").replace("'", "\\'")
+        return shlex.quote(f"'{escaped}'")
 
     def render_summary(self) -> str:
         ips = get_ip_addresses()
@@ -94,6 +114,19 @@ class Module(BaseModule):
     def action_traceroute(self, host) -> str:
         code, out, err = self.run_command(f"traceroute {self._q(host)}")
         return out if code == 0 else f"Error: {err}"
+
+    def action_network_details(self) -> str:
+        sections = [
+            ("Interfaces", "ip -details -brief address"),
+            ("Enlaces", "ip -details link show"),
+            ("Rutas", "ip route show table all"),
+            ("DNS", "resolvectl status"),
+        ]
+        output = []
+        for title, command in sections:
+            code, out, err = self.run_command(command)
+            output.append(f"{title}:\n{out if code == 0 else err}".strip())
+        return "\n\n".join(output)
 
     def action_interface_info(self, interface) -> str:
         code, out, err = self.run_command(f"ip -details address show dev {self._q(interface)}")
@@ -185,6 +218,45 @@ class Module(BaseModule):
         option = "--config-path" if config.startswith(VPN_CONFIG_PREFIX) else "--config"
         code, out, err = self.run_command(f"openvpn3 config-remove {option} {self._q(config)} --force")
         return self._format_result(code, out, err, f"Configuracion VPN eliminada: {config}")
+
+    def action_proxy_status(self) -> str:
+        commands = [
+            "gsettings get org.gnome.system.proxy mode",
+            "gsettings get org.gnome.system.proxy.http host",
+            "gsettings get org.gnome.system.proxy.http port",
+            "gsettings get org.gnome.system.proxy.https host",
+            "gsettings get org.gnome.system.proxy.https port",
+            "gsettings get org.gnome.system.proxy ignore-hosts",
+        ]
+        output = []
+        for command in commands:
+            code, out, err = self.run_command(command)
+            output.append(f"$ {command}\n{out if code == 0 else err}".strip())
+        return "\n\n".join(output)
+
+    def action_proxy_set(self, http="", https="", ftp="", socks="", no_proxy="") -> str:
+        commands = ["gsettings set org.gnome.system.proxy mode 'manual'"]
+        proxy_map = {
+            "http": ("org.gnome.system.proxy.http", http),
+            "https": ("org.gnome.system.proxy.https", https),
+            "ftp": ("org.gnome.system.proxy.ftp", ftp),
+            "socks": ("org.gnome.system.proxy.socks", socks),
+        }
+        for _, (schema, url) in proxy_map.items():
+            if not url:
+                continue
+            host, port = self._split_proxy_url(url)
+            commands.append(f"gsettings set {schema} host {self._gsettings_string(host)}")
+            commands.append(f"gsettings set {schema} port {port}")
+        if no_proxy:
+            hosts = [host.strip().replace("\\", "\\\\").replace("'", "\\'") for host in no_proxy.split(",") if host.strip()]
+            commands.append(f"gsettings set org.gnome.system.proxy ignore-hosts {self._q(str(hosts))}")
+        code, out, err = self.run_command(" && ".join(commands))
+        return self._format_result(code, out, err, "Proxy configurado")
+
+    def action_proxy_disable(self) -> str:
+        code, out, err = self.run_command("gsettings set org.gnome.system.proxy mode 'none'")
+        return self._format_result(code, out, err, "Proxy desactivado")
 
 
 ModuleRegistry.register(Module)
