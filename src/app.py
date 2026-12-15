@@ -56,7 +56,8 @@ class SysAdminApp(App):
         margin-bottom: 1;
     }
     #process_table {
-        height: 1fr;
+        height: 50vh;
+        min-height: 5;
         margin-bottom: 1;
     }
     #process_actions {
@@ -132,6 +133,7 @@ class SysAdminApp(App):
         self.selected_service: Optional[str] = None
         self.selected_process_pid: Optional[int] = None
         self.process_sort_by: str = "cpu"
+        self.process_sort_descending = True
         self.performance_refresh_timer: Optional[Timer] = None
         self.state: str = "modules"  # "modules", "dashboard", "form", "result"
 
@@ -251,7 +253,18 @@ class SysAdminApp(App):
 
         table = DataTable(id="process_table")
         table.cursor_type = "row"
-        table.add_columns("PID", "USER", "S", "CPU%", "RAM%", "RAM", "DISCO", "RED", "COMANDO")
+        for key, label in (
+            ("pid", "PID"),
+            ("user", "USER"),
+            ("state", "S"),
+            ("cpu", "CPU%"),
+            ("ram_percent", "RAM%"),
+            ("ram", "RAM"),
+            ("disk", "DISCO"),
+            ("net", "RED"),
+            ("command", "COMANDO"),
+        ):
+            table.add_column(label, key=key)
         await content.mount(table)
         await self._refresh_process_table()
         table.focus()
@@ -272,8 +285,16 @@ class SysAdminApp(App):
             table = self.query_one("#process_table", DataTable)
         except Exception:
             return
+        cursor_pid = None
+        if table.is_valid_row_index(table.cursor_row):
+            cursor_pid = table.get_row_at(table.cursor_row)[0]
+        scroll_x = table.scroll_x
+        processes = self.current_module.list_processes(
+            self.process_sort_by, descending=self.process_sort_descending
+        )
         table.clear(columns=False)
-        processes = self.current_module.list_processes(self.process_sort_by)
+        if str(self.selected_process_pid) not in {str(process["pid"]) for process in processes}:
+            self.selected_process_pid = None
         if not processes:
             table.add_row("-", "-", "-", "-", "-", "-", "-", "-", "No se pudieron leer procesos")
             return
@@ -290,6 +311,24 @@ class SysAdminApp(App):
                 process["command"],
                 key=str(process["pid"]),
             )
+        if cursor_pid in table.rows:
+            table.move_cursor(row=table.get_row_index(cursor_pid), scroll=False)
+        if scroll_x:
+            table.scroll_to(x=scroll_x, animate=False)
+
+    async def _sort_process_table(self, sort_by: str, *, descending: bool) -> None:
+        self.process_sort_by = sort_by
+        self.process_sort_descending = descending
+        for button in self.query("#process_actions Button"):
+            if button.id in {"sort_cpu", "sort_ram", "sort_disk", "sort_net"}:
+                button.variant = "primary" if button.id == f"sort_{sort_by}" and descending else "default"
+        await self._refresh_process_table()
+
+    async def on_data_table_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        sort_by = event.column_key.value
+        if event.data_table.id == "process_table" and sort_by is not None:
+            descending = sort_by == self.process_sort_by and not self.process_sort_descending
+            await self._sort_process_table(sort_by, descending=descending)
 
     async def _mount_container_images(self, content: ScrollableContainer) -> None:
         """Muestra las imagenes disponibles del runtime de contenedores."""
@@ -512,8 +551,7 @@ class SysAdminApp(App):
         elif event.button.id == "btn_process_kill":
             await self._terminate_selected_process()
         elif event.button.id and event.button.id.startswith("sort_"):
-            self.process_sort_by = event.button.id.replace("sort_", "", 1)
-            await self._populate_module_dashboard()
+            await self._sort_process_table(event.button.id.removeprefix("sort_"), descending=True)
         elif event.button.id and event.button.id.startswith("action_"):
             action_name = event.button.id.replace("action_", "", 1)
             if self.current_module and action_name in self.current_module.actions:

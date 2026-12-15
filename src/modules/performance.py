@@ -22,13 +22,20 @@ class Module(BaseModule):
     def render_summary(self) -> str:
         return "Modulo de rendimiento"
 
-    def list_processes(self, sort_by: str = "cpu", limit: int = 80) -> List[Dict[str, Any]]:
+    def list_processes(
+        self, sort_by: str = "cpu", limit: int = 80, *, descending: bool = True
+    ) -> List[Dict[str, Any]]:
         """Devuelve procesos con metricas tipo htop usando ps y /proc."""
         sort_keys = {
+            "pid": "pid",
+            "user": "user",
+            "state": "state",
             "cpu": "cpu_percent",
+            "ram_percent": "ram_percent",
             "ram": "ram_bytes",
             "disk": "disk_bytes",
             "net": "net_connections",
+            "command": "command",
         }
         sort_key = sort_keys.get(sort_by, "cpu_percent")
         rows = self._process_rows()
@@ -42,7 +49,7 @@ class Module(BaseModule):
             row["disk_bytes"] = io_stats["read_bytes"] + io_stats["write_bytes"]
             row["net_connections"] = network_by_pid.get(pid, 0)
 
-        rows.sort(key=lambda item: item.get(sort_key, 0), reverse=True)
+        rows.sort(key=lambda item: item[sort_key], reverse=descending)
         return rows[:limit]
 
     def action_process_viewer(self) -> str:
