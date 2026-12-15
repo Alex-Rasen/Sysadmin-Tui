@@ -2,7 +2,9 @@
 Modulo de copias de seguridad y recuperacion.
 """
 import os
+import re
 from datetime import datetime
+from shlex import join, quote
 from src.modules.base import BaseModule, ModuleRegistry
 
 
@@ -19,12 +21,12 @@ class Module(BaseModule):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.backup_dir = self.module_config.get("backup_dir", "/var/backups/sysadmin-tui")
-        os.makedirs(self.backup_dir, exist_ok=True)
 
     def render_summary(self) -> str:
         return f"Directorio de backups: {self.backup_dir}"
 
     def action_backup_configs(self) -> str:
+        os.makedirs(self.backup_dir, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
         tar_file = os.path.join(self.backup_dir, f"configs_{timestamp}.tar.gz")
         code, out, err = self.run_command(
@@ -36,12 +38,14 @@ class Module(BaseModule):
         return f"Error: {err}"
 
     def action_backup_db(self, engine, db) -> str:
+        os.makedirs(self.backup_dir, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-        out_file = os.path.join(self.backup_dir, f"{db}_{engine}_{timestamp}.sql")
+        safe_db = re.sub(r"[^A-Za-z0-9_.-]", "_", db)
+        out_file = os.path.join(self.backup_dir, f"{safe_db}_{engine}_{timestamp}.sql")
         if engine in ["postgres", "postgresql"]:
-            cmd = f"sudo -u postgres pg_dump {db} > {out_file}"
+            cmd = f"{join(['sudo', '-u', 'postgres', 'pg_dump', f'--dbname={db}'])} > {quote(out_file)}"
         elif engine in ["mysql", "mariadb"]:
-            cmd = f"mysqldump {db} > {out_file}"
+            cmd = f"{join(['mysqldump', '--', db])} > {quote(out_file)}"
         elif engine == "mongodb":
             cmd = f"mongodump --db {db} --out {out_file}"
         else:
@@ -61,7 +65,8 @@ class Module(BaseModule):
         if file.endswith(".sql"):
             return "Restauracion SQL no implementada en CLI; use el modulo de bases de datos"
         else:
-            return self.run_command(f"tar xzf {file} -C /", use_sudo=True)[2] or "Restaurado"
+            code, out, err = self.run_command(["tar", "-xzf", file, "-C", "/"], use_sudo=True)
+            return (out or "Restaurado") if code == 0 else f"Error: {err}"
 
 
 ModuleRegistry.register(Module)

@@ -40,7 +40,8 @@ class CommandExecutor:
         return sudo_args + shlex.split(command)
 
     def run(self, command: str | list[str], use_sudo: bool = False, check: bool = False,
-            input_text: Optional[str] = None, timeout: Optional[int] = None) -> Tuple[int, str, str]:
+            input_text: Optional[str] = None, timeout: Optional[int] = None, *,
+            combine_output: bool = False) -> Tuple[int, str, str]:
         """
         Ejecuta un comando y devuelve (returncode, stdout, stderr).
         Si use_sudo=True, antepone sudo al comando.
@@ -50,11 +51,12 @@ class CommandExecutor:
             proc = subprocess.run(
                 args,
                 input=input_text,
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT if combine_output else subprocess.PIPE,
                 text=True,
                 timeout=timeout,
             )
-            return proc.returncode, proc.stdout, proc.stderr
+            return proc.returncode, proc.stdout, proc.stderr or ""
         except subprocess.TimeoutExpired:
             return 124, "", "Timeout expirado"
         except FileNotFoundError as e:

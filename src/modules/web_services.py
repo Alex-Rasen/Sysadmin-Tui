@@ -36,11 +36,13 @@ class Module(BaseModule):
 
     def action_restart(self, service=None) -> str:
         svc = service or self.web_server
-        return self.run_command(f"systemctl restart {svc}", use_sudo=True)[2] or "OK"
+        code, out, err = self.run_command(["systemctl", "restart", "--", svc], use_sudo=True)
+        return (out or "OK") if code == 0 else f"Error: {err}"
 
     def action_reload(self, service=None) -> str:
         svc = service or self.web_server
-        return self.run_command(f"systemctl reload {svc}", use_sudo=True)[2] or "OK"
+        code, out, err = self.run_command(["systemctl", "reload", "--", svc], use_sudo=True)
+        return (out or "OK") if code == 0 else f"Error: {err}"
 
     def action_config_check(self, service=None) -> str:
         svc = service or self.web_server

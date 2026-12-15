@@ -27,18 +27,18 @@ class Module(BaseModule):
         return "\n".join(users) if users else "No hay usuarios normales"
 
     def action_add_user(self, username, shell="/bin/bash") -> str:
-        code, out, err = self.run_command(f"useradd -m -s {shell} {username}", use_sudo=True)
+        code, out, err = self.run_command(["useradd", "-m", "-s", shell, "--", username], use_sudo=True)
         return out if code == 0 else f"Error: {err}"
 
     def action_delete_user(self, username) -> str:
-        code, out, err = self.run_command(f"userdel -r {username}", use_sudo=True)
+        code, out, err = self.run_command(["userdel", "-r", "--", username], use_sudo=True)
         return out if code == 0 else f"Error: {err}"
 
     def action_list_sudoers(self) -> str:
         return self.run_command("cat /etc/sudoers")[1] or "No se puede leer sudoers"
 
     def action_add_sudoer(self, username) -> str:
-        code, out, err = self.run_command(f"usermod -aG sudo {username}", use_sudo=True)
+        code, out, err = self.run_command(["usermod", "-aG", "sudo", "--", username], use_sudo=True)
         return "Usuario agregado al grupo sudo" if code == 0 else f"Error: {err}"
 
 

@@ -1,6 +1,9 @@
 """
 Modulo de gestion de bases de datos.
 """
+import re
+from shlex import join, quote
+
 from src.modules.base import BaseModule, ModuleRegistry
 from src.utils.system import service_is_active
 
@@ -54,13 +57,14 @@ class Module(BaseModule):
             return f"Motor {eng} no soportado para listado"
 
     def action_backup(self, engine, db, output=None) -> str:
-        out_file = output or f"/tmp/{db}_{engine}_backup.sql"
+        safe_db = re.sub(r"[^A-Za-z0-9_.-]", "_", db)
+        out_file = output or f"/tmp/{safe_db}_{engine}_backup.sql"
         if engine in ["postgres", "postgresql"]:
-            cmd = f"sudo -u postgres pg_dump {db} > {out_file}"
+            cmd = f"{join(['sudo', '-u', 'postgres', 'pg_dump', f'--dbname={db}'])} > {quote(out_file)}"
         elif engine in ["mysql", "mariadb"]:
-            cmd = f"mysqldump {db} > {out_file}"
+            cmd = f"{join(['mysqldump', '--', db])} > {quote(out_file)}"
         elif engine == "mongodb":
-            cmd = f"mongodump --db {db} --out {out_file}"
+            cmd = ["mongodump", f"--db={db}", f"--out={out_file}"]
         else:
             return "Motor no soportado para backup"
         code, out, err = self.run_command(cmd, use_sudo=True)
@@ -70,11 +74,11 @@ class Module(BaseModule):
 
     def action_restore(self, engine, db, file) -> str:
         if engine in ["postgres", "postgresql"]:
-            cmd = f"sudo -u postgres psql {db} < {file}"
+            cmd = f"{join(['sudo', '-u', 'postgres', 'psql', f'--dbname={db}'])} < {quote(file)}"
         elif engine in ["mysql", "mariadb"]:
-            cmd = f"mysql {db} < {file}"
+            cmd = f"{join(['mysql', '--', db])} < {quote(file)}"
         elif engine == "mongodb":
-            cmd = f"mongorestore --db {db} {file}"
+            cmd = ["mongorestore", f"--db={db}", "--", file]
         else:
             return "Motor no soportado"
         code, out, err = self.run_command(cmd, use_sudo=True)

@@ -179,7 +179,7 @@ class Module(BaseModule):
         return self.run_command("sysctl -a")[1] or "No se pudo obtener sysctl"
 
     def action_sysctl_set(self, key, value) -> str:
-        code, out, err = self.run_command(f"sysctl -w {key}={value}", use_sudo=True)
+        code, out, err = self.run_command(["sysctl", "-w", "--", f"{key}={value}"], use_sudo=True)
         return out if code == 0 else f"Error: {err}"
 
     def action_swap_info(self) -> str:

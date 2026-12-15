@@ -22,13 +22,16 @@ class Module(BaseModule):
         return self.run_command("virsh list --all")[1]
 
     def action_start_vm(self, name) -> str:
-        return self.run_command(f"virsh start {name}", use_sudo=True)[2] or f"VM {name} iniciada"
+        code, out, err = self.run_command(["virsh", "start", "--domain", name], use_sudo=True)
+        return (out or f"VM {name} iniciada") if code == 0 else f"Error: {err}"
 
     def action_stop_vm(self, name) -> str:
-        return self.run_command(f"virsh shutdown {name}", use_sudo=True)[2] or f"VM {name} apagada"
+        code, out, err = self.run_command(["virsh", "shutdown", "--domain", name], use_sudo=True)
+        return (out or f"VM {name} apagada") if code == 0 else f"Error: {err}"
 
     def action_info_vm(self, name) -> str:
-        return self.run_command(f"virsh dominfo {name}")[1] or "No se pudo obtener info"
+        code, out, err = self.run_command(["virsh", "dominfo", "--domain", name])
+        return (out or "No se pudo obtener info") if code == 0 else f"Error: {err}"
 
 
 ModuleRegistry.register(Module)

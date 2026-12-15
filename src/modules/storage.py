@@ -26,10 +26,12 @@ class Module(BaseModule):
         return self.run_command("df -h")[1]
 
     def action_mount(self, device, mountpoint) -> str:
-        return self.run_command(f"mount {device} {mountpoint}", use_sudo=True)[2] or "Montado correctamente"
+        code, out, err = self.run_command(["mount", "--", device, mountpoint], use_sudo=True)
+        return (out or "Montado correctamente") if code == 0 else f"Error: {err}"
 
     def action_umount(self, mountpoint) -> str:
-        return self.run_command(f"umount {mountpoint}", use_sudo=True)[2] or "Desmontado correctamente"
+        code, out, err = self.run_command(["umount", "--", mountpoint], use_sudo=True)
+        return (out or "Desmontado correctamente") if code == 0 else f"Error: {err}"
 
     def action_lvm_info(self) -> str:
         pvs = self.run_command("pvs")[1] or "Sin PVs"

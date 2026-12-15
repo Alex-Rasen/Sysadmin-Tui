@@ -10,11 +10,12 @@ import asyncio
 import re
 from typing import Optional, Dict, Any, List
 from rich.markup import escape
+from rich.text import Text
 from textual import work
 from textual.timer import Timer
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, ItemGrid, Vertical, ScrollableContainer
-from textual.widgets import Header, Footer, Static, ListView, ListItem, Label, Input, Button, DataTable, Select, ProgressBar
+from textual.widgets import Header, Footer, Static, ListView, ListItem, Label, Input, Button, DataTable, Select, ProgressBar, SelectionList
 from textual.binding import Binding
 from textual.message import Message
 
@@ -24,6 +25,10 @@ from src.config import AppConfig
 from src.logger import AuditLogger
 from src.executor import CommandExecutor
 from src.modules.base import ModuleRegistry, BaseModule
+from src.modules.form_choices import (
+    EDITABLE_CHOICES, MULTIPLE_CHOICES, PATH_FIELDS, choice_label, load_choices,
+)
+from src.ui.screens import PathPicker
 from src.utils.system import list_active_services
 
 
@@ -138,6 +143,10 @@ class SysAdminApp(App):
     .form-field {
         margin-bottom: 1;
     }
+    .form-container SelectionList {
+        height: auto;
+        max-height: 8;
+    }
     Button {
         padding: 0 1;
     }
@@ -160,7 +169,7 @@ class SysAdminApp(App):
         self.current_module: Optional[BaseModule] = None
         self.current_action: Optional[str] = None
         self.action_params: Dict[str, Any] = {}
-        self.action_inputs: Dict[str, Input] = {}
+        self.action_inputs: Dict[str, Input | Select | SelectionList] = {}
         self.selected_service: Optional[str] = None
         self.selected_process_pid: Optional[int] = None
         self.process_sort_by: str = "cpu"
@@ -502,70 +511,156 @@ class SysAdminApp(App):
         return filtered[:25]
 
     async def _show_form(self, action_name: str, *, image: str = "") -> None:
-        """Muestra un formulario para los parametros de la accion."""
+        """Muestra selectores para elementos existentes y campos para datos nuevos."""
+        module = self.current_module
         self.current_action = action_name
-        action_def = self.current_module.actions[action_name]
-        params_spec = action_def.get("params", {})
+        action_def = module.actions[action_name]
         content = self.query_one("#content_scroll", ScrollableContainer)
         await content.remove_children()
-        desc = action_def.get("description", action_name)
-        await content.mount(Static(f"Acción: {desc}", classes="content-title"))
-        form_container = Vertical(classes="form-container")
-        await content.mount(form_container)
+        await content.mount(Static(f"Acción: {action_def['description']}", classes="content-title"))
+        form = Vertical(classes="form-container")
+        await content.mount(form)
         self.action_inputs = {}
-        for param_name, param_type in params_spec.items():
-            is_optional = param_type.endswith("?")
-            type_str = param_type.rstrip("?") if is_optional else param_type
-            label = f"{param_name} ({type_str})" + (" [opcional]" if is_optional else "")
-            await form_container.mount(Label(label))
-            placeholder = label
+        initial_options = []
+        for name, spec in action_def.get("params", {}).items():
+            if module.name == "network" and action_name == "vpn_disconnect" and name == "config":
+                continue  # La CLI conserva --config. La TUI selecciona la sesión inequívoca.
+            optional = " [opcional]" if spec.endswith("?") and name != "session" else ""
+            label = choice_label(module.name, action_name, name)
+            editable_label = EDITABLE_CHOICES.get((module.name, name))
+            await form.mount(Label(f"{label or name}{optional}"))
+            if label or spec.rstrip("?") == "bool":
+                if name in MULTIPLE_CHOICES:
+                    control = SelectionList(id=f"input_{name}")
+                else:
+                    options = [("Sí", "true"), ("No", "false")] if spec.rstrip("?") == "bool" else []
+                    control = Select(options, prompt="Selecciona una opción", id=f"input_{name}")
+                    if not options:
+                        control.disabled = True
+                self.action_inputs[name] = control
+                await form.mount(control)
+                if label:
+                    notice = Static("", id=f"choice_status_{name}", markup=False)
+                    await form.mount(notice)
+                    initial_options.append(self._load_form_choices(name, control, notice, selected=image))
+                continue
+
+            placeholder = f"{name} ({spec.rstrip('?')})"
             if action_name == "run_image":
                 placeholder = {
-                    "imagen": "alpine:latest", "nombre": "mi-contenedor",
-                    "puertos": "8080:80 8443:443", "volumenes": "datos:/data",
-                    "entorno": "CLAVE=valor", "comando": "sleep 60",
-                }[param_name]
-            input_widget = Input(
-                value=image if param_name == "imagen" else "",
-                placeholder=placeholder,
-                id=f"input_{param_name}",
-                password=action_name == "run_image" and param_name == "entorno",
+                    "nombre": "mi-contenedor", "puertos": "8080:80 8443:443",
+                    "volumenes": "datos:/data", "entorno": "CLAVE=valor", "comando": "sleep 60",
+                }[name]
+            control = Input(
+                placeholder=placeholder, id=f"input_{name}",
+                password=action_name == "run_image" and name == "entorno",
             )
-            await form_container.mount(input_widget)
-            self.action_inputs[param_name] = input_widget
-        execute_btn = Button("Ejecutar", variant="primary", id="btn_execute")
-        await form_container.mount(execute_btn)
+            self.action_inputs[name] = control
+            if editable_label:
+                known = Select([], prompt=editable_label, id=f"known_{name}", disabled=True)
+                notice = Static("", id=f"choice_status_{name}", markup=False)
+                await form.mount(known, notice)
+                initial_options.append(self._load_form_choices(name, known, notice))
+            await form.mount(control)
+            if (module.name, name) in PATH_FIELDS:
+                directory = (module.name, name) == ("storage", "mountpoint")
+                await form.mount(self._compact_button(
+                    "Explorar carpetas" if directory else "Explorar archivos", id=f"pick_{name}",
+                ))
+
+        await form.mount(ItemGrid(
+            self._compact_button("Ejecutar", id="btn_execute", variant="primary"),
+            self._compact_button("Volver", id="btn_back"),
+            classes="action-grid", min_column_width=15,
+        ))
+        await asyncio.gather(*initial_options)
+
+    async def _load_form_choices(
+        self, name: str, control: Select | SelectionList, notice: Static, *,
+        selected: str = "", engine: str = "",
+    ) -> None:
+        control.disabled = True
+        message = "No hay elementos disponibles."
+        if name == "db" and not engine:
+            options = []
+            message = "Selecciona primero un motor."
+        else:
+            try:
+                options = await asyncio.to_thread(load_choices, self.current_module, self.current_action, name, engine)
+            except (OSError, RuntimeError, ValueError, KeyError) as error:
+                options = []
+                message = f"No se pudo obtener la lista. {error}"
+        if not control.is_attached:
+            return
+        if isinstance(control, SelectionList):
+            control.clear_options()
+            control.add_options((Text(label), value) for label, value in options)
+        else:
+            control.set_options((Text(label), value) for label, value in options)
+            if selected and any(selected == value for _, value in options):
+                control.value = selected
+        control.disabled = not options
+        notice.display = not options
+        notice.update(message)
+
+    async def on_select_changed(self, event: Select.Changed) -> None:
+        if self.state != "form":
+            return
+        select_id = event.select.id or ""
+        if select_id.startswith("known_") and not event.select.is_blank():
+            name = select_id.removeprefix("known_")
+            self.query_one(f"#input_{name}", Input).value = event.value
+        if event.select is self.action_inputs.get("engine") and "db" in self.action_inputs:
+            await self._load_form_choices(
+                "db", self.action_inputs["db"], self.query_one("#choice_status_db", Static),
+                engine="" if event.select.is_blank() else event.value,
+            )
 
     async def _execute_current_action(self) -> None:
-        """Recopila parametros del formulario y ejecuta la accion."""
+        """Recopila y valida los elementos seleccionados antes de ejecutar."""
         if not self.current_module or not self.current_action:
             return
         params = {}
-        for param_name, input_widget in self.action_inputs.items():
-            value = input_widget.value.strip()
-            if value:
-                param_type = self.current_module.actions[self.current_action]["params"].get(param_name, "str")
-                type_str = param_type.rstrip("?")
-                if type_str == "int":
-                    try:
-                        params[param_name] = int(value)
-                    except ValueError:
-                        self.notify(f"El parametro {param_name} debe ser entero", severity="error")
-                        return
-                else:
-                    params[param_name] = value
+        spec = self.current_module.actions[self.current_action].get("params", {})
+        for name, control in self.action_inputs.items():
+            if isinstance(control, SelectionList):
+                value = ",".join(control.selected)
+            elif isinstance(control, Select):
+                value = "" if control.is_blank() else control.value
+            else:
+                value = control.value.strip()
+            if value == "":
+                if not spec[name].endswith("?") or name == "session":
+                    label = choice_label(self.current_module.name, self.current_action, name) or name
+                    self.notify(f"Completa el campo {label}.", severity="warning")
+                    if not control.disabled:
+                        control.focus()
+                    return
+                continue
+            type_str = spec[name].rstrip("?")
+            if type_str == "int":
+                try:
+                    value = int(value)
+                except ValueError:
+                    self.notify(f"El parámetro {name} debe ser entero.", severity="error")
+                    return
+            elif type_str == "bool":
+                value = value == "true"
+            params[name] = value
         if self.current_module.name == "containers" and self.current_action == "run_image":
             button = self.query_one("#btn_execute", Button)
             if not button.disabled:
                 self._run_container_image_action("run_image", params, button)
             return
         try:
-            result = self.current_module.execute_action(self.current_action, params)
-            await self._show_result(result, success=True)
+            result = self.current_module.execute_action(self.current_action, params) or ""
+            success = not result.startswith(("Error:", "Error ("))
+            raw = not success or self.current_action.startswith("logs")
+            await self._show_result(result, success=success, raw=raw)
         except Exception as e:
-            await self._show_result(str(e), success=False)
+            await self._show_result(str(e), success=False, raw=True)
 
-    async def _show_result(self, result: str, success: bool = True) -> None:
+    async def _show_result(self, result: str, success: bool = True, *, raw: bool = False) -> None:
         """Muestra el resultado de una accion en controles GUI."""
         self.state = "result"
         content = self.query_one("#content_scroll", ScrollableContainer)
@@ -573,7 +668,7 @@ class SysAdminApp(App):
         title = "Acción completada" if success else "Acción con errores"
         await content.mount(Static(title, classes="content-title"))
         result = result or "Sin datos adicionales"
-        rows = self._result_rows(result)
+        rows = [] if raw else self._result_rows(result)
         if rows:
             table = DataTable(id="result_table")
             table.cursor_type = "row"
@@ -583,8 +678,8 @@ class SysAdminApp(App):
                 table.add_row(*(row.get(column, "") for column in columns))
             await content.mount(table)
         else:
-            message = self._friendly_result_message(result, success)
-            await content.mount(Static(message, classes="status-panel"))
+            message = result if raw else self._friendly_result_message(result, success)
+            await content.mount(Static(message, classes="status-panel", markup=not raw))
         back_btn = Button("Volver", id="btn_back")
         await content.mount(back_btn)
 
@@ -709,6 +804,16 @@ class SysAdminApp(App):
             await self._execute_current_action()
         elif event.button.id == "btn_back":
             await self._go_back()
+        elif event.button.id and event.button.id.startswith("pick_"):
+            name = event.button.id.removeprefix("pick_")
+            field = self.query_one(f"#input_{name}", Input)
+
+            def apply_path(path: str | None) -> None:
+                if path is not None and field.is_attached:
+                    field.value = path
+                    field.focus()
+
+            self.push_screen(PathPicker(directory=name == "mountpoint"), apply_path)
         elif event.button.id == "btn_refresh_image_catalog":
             self._load_image_catalog(refresh=True)
         elif event.button.id == "btn_pull_image":

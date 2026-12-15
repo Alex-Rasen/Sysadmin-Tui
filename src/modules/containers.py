@@ -18,7 +18,7 @@ class Module(BaseModule):
     display_name = "Contenedores"
     name = "containers"
     actions = {
-        "list": {"description": "Listar contenedores", "params": {"all": "bool"}},
+        "list": {"description": "Listar contenedores", "params": {"all": "bool?"}},
         "start": {"description": "Iniciar contenedor", "params": {"name": "str"}},
         "stop": {"description": "Detener contenedor", "params": {"name": "str"}},
         "restart": {"description": "Reiniciar contenedor", "params": {"name": "str"}},
@@ -57,27 +57,28 @@ class Module(BaseModule):
         return f"Error al obtener contenedores: {err}"
 
     def action_list(self, all=False) -> str:
-        flag = " -a" if all else ""
+        flag = " -a" if str(all).lower() in {"true", "1", "yes", "si"} else ""
         fmt = r"table {{.Names}}\t{{.Image}}\t{{.Status}}"
         cmd = f"{self.runtime} ps{flag} --format '{fmt}'"
         code, out, err = self.run_command(cmd)
         return out if code == 0 else f"Error: {err}"
 
     def action_start(self, name) -> str:
-        code, out, err = self.run_command(f"{self.runtime} start {name}")
+        code, out, err = self.run_command([self.runtime, "start", "--", name])
         return out if code == 0 else f"Error: {err}"
 
     def action_stop(self, name) -> str:
-        code, out, err = self.run_command(f"{self.runtime} stop {name}")
+        code, out, err = self.run_command([self.runtime, "stop", "--", name])
         return out if code == 0 else f"Error: {err}"
 
     def action_restart(self, name) -> str:
-        code, out, err = self.run_command(f"{self.runtime} restart {name}")
+        code, out, err = self.run_command([self.runtime, "restart", "--", name])
         return out if code == 0 else f"Error: {err}"
 
     def action_logs(self, name) -> str:
-        code, out, err = self.run_command(f"{self.runtime} logs --tail 50 {name}")
-        return out if code == 0 else f"Error: {err}"
+        args = [self.runtime, "logs", "--tail", "50", "--", name]
+        code, out, err = self.run_command(args, combine_output=True)
+        return out if code == 0 else f"Error: {err or out}"
 
     def action_images(self) -> str:
         fmt = r"table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}"

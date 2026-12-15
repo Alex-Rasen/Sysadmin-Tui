@@ -37,7 +37,7 @@ class Module(BaseModule):
         return self.run_command("systemctl list-timers --no-pager")[1]
 
     def action_run_script(self, path) -> str:
-        code, out, err = self.run_command(f"bash {path}")
+        code, out, err = self.run_command(["bash", "--", path])
         return out if code == 0 else f"Error: {err}"
 
 

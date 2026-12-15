@@ -86,12 +86,15 @@ class BaseModule(abc.ABC):
     def run_command(
         self, command: str | list[str], use_sudo: bool = False, *,
         on_terminal_line: Callable[[str], None] | None = None,
+        combine_output: bool = False,
     ) -> Tuple[int, str, str]:
         """Conveniencia para ejecutar comandos."""
         if on_terminal_line is not None:
             if not isinstance(command, list):
                 raise TypeError("La salida interactiva requiere una lista de argumentos.")
             return self.executor.run_with_terminal_output(command, use_sudo, on_terminal_line)
+        if combine_output:
+            return self.executor.run(command, use_sudo, combine_output=True)
         return self.executor.run(command, use_sudo)
 
 
