@@ -217,6 +217,42 @@ class PathPicker(ModalScreen[str | None]):
         self.dismiss(None)
 
 
+class ConfirmSiteDeletion(ModalScreen[bool]):
+    DEFAULT_CSS = """
+    ConfirmSiteDeletion { align: center middle; }
+    ConfirmSiteDeletion > Vertical {
+        width: 90%;
+        max-width: 60;
+        height: auto;
+        padding: 1;
+        border: round $error;
+        background: $surface;
+    }
+    ConfirmSiteDeletion ItemGrid Button { width: 100%; min-width: 0; }
+    """
+    BINDINGS = [("escape", "cancel", "Cancelar")]
+
+    def __init__(self, site: str) -> None:
+        super().__init__()
+        self.site = site
+
+    def compose(self):
+        with Vertical():
+            yield Static(f"¿Eliminar la configuración de {self.site}?", markup=False)
+            with ItemGrid(min_column_width=14):
+                yield Button("Cancelar", id="cancel_site_deletion", compact=True)
+                yield Button("Eliminar", id="confirm_site_deletion", variant="error", compact=True)
+
+    def on_mount(self) -> None:
+        self.query_one("#cancel_site_deletion").focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "confirm_site_deletion")
+
+    def action_cancel(self) -> None:
+        self.dismiss(False)
+
+
 class ConfirmScreen(Screen):
     """Pantalla de confirmacion para acciones destructivas."""
 

@@ -17,7 +17,7 @@ from textual import work
 from textual.timer import Timer
 from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.containers import Horizontal, ItemGrid, Vertical, ScrollableContainer
-from textual.widgets import Header, Footer, Static, ListView, ListItem, Label, Input, Button, DataTable, Select, ProgressBar, SelectionList
+from textual.widgets import Header, Footer, Static, ListView, ListItem, Label, Input, Button, DataTable, Select, ProgressBar, SelectionList, TextArea
 from textual.binding import Binding
 from textual.message import Message
 
@@ -30,7 +30,7 @@ from src.modules.base import ModuleRegistry, BaseModule
 from src.modules.form_choices import (
     EDITABLE_CHOICES, MULTIPLE_CHOICES, PATH_FIELDS, choice_label, load_choices,
 )
-from src.ui.screens import PackageOperationScreen, PathPicker
+from src.ui.screens import ConfirmSiteDeletion, PackageOperationScreen, PathPicker
 from src.utils.system import list_active_services
 
 
@@ -85,6 +85,13 @@ class SysAdminApp(App):
     }
     #services_table.container-services {
         height: 6;
+    }
+    #web_services_table {
+        height: 9;
+        margin-bottom: 1;
+    }
+    #input_configuracion {
+        height: 13;
     }
     #image_pull_status {
         height: auto;
@@ -204,7 +211,8 @@ class SysAdminApp(App):
         self.current_module: Optional[BaseModule] = None
         self.current_action: Optional[str] = None
         self.action_params: Dict[str, Any] = {}
-        self.action_inputs: Dict[str, Input | Select | SelectionList] = {}
+        self.action_inputs: Dict[str, Input | Select | SelectionList | TextArea] = {}
+        self.web_site_revision = ""
         self.selected_service: Optional[str] = None
         self.selected_process_pid: Optional[int] = None
         self.process_sort_by: str = "cpu"
@@ -310,6 +318,9 @@ class SysAdminApp(App):
         if self.current_module.name == "performance":
             await self._mount_performance_dashboard(content)
             return
+        if self.current_module.name == "web_services":
+            await self._mount_web_dashboard(content)
+            return
         await content.mount(Static("Servicios activos", classes="section-title"))
         table = DataTable(
             id="services_table",
@@ -343,6 +354,65 @@ class SysAdminApp(App):
             await actions.mount(self._compact_button(desc, id=f"action_{action_name}"))
         await actions.mount(self._compact_button("Detalle del servicio seleccionado", id="btn_service_detail", variant="primary"))
         table.focus()
+
+    async def _mount_web_dashboard(self, content: ScrollableContainer) -> None:
+        module = self.current_module
+        await content.mount(Static("Servicios web instalados", classes="section-title"))
+        table = DataTable(id="web_services_table")
+        table.cursor_type = "row"
+        table.add_columns("Servicio", "Estado", "Arranque", "Descripción")
+        try:
+            services = await asyncio.to_thread(module.installed_services)
+        except (OSError, RuntimeError) as error:
+            await content.mount(Static(str(error), classes="status-panel", markup=False))
+            services = []
+        for service in services:
+            table.add_row(
+                service["unit"], f"{service['active']} · {service['sub']}",
+                service["enabled"], service["description"], key=service["unit"],
+            )
+        await content.mount(table)
+        if services:
+            if self.selected_service in table.rows:
+                table.move_cursor(row=table.get_row_index(self.selected_service))
+            controls = ItemGrid(
+                self._compact_button("Iniciar", id="web_start"),
+                self._compact_button("Detener", id="web_stop"),
+                self._compact_button("Reiniciar", id="web_restart"),
+                self._compact_button("Recargar", id="web_reload"),
+                self._compact_button("Ver estado", id="web_status"),
+                classes="action-grid", min_column_width=15,
+            )
+            await content.mount(controls)
+            table.focus()
+        else:
+            await content.mount(Static("No se detectaron servicios web instalados."))
+        await content.mount(Static("Configuración", classes="section-title"))
+        await content.mount(ItemGrid(
+            *(self._compact_button(action["description"], id=f"action_{name}")
+              for name, action in module.actions.items() if action.get("show_in_dashboard", True)),
+            classes="action-grid", min_column_width=24,
+        ))
+
+    def _web_service_at_cursor(self) -> str | None:
+        table = self.query_one("#web_services_table", DataTable)
+        return table.get_row_at(table.cursor_row)[0] if table.is_valid_row_index(table.cursor_row) else None
+
+    async def _execute_web_service_control(self, action: str) -> None:
+        service = self._web_service_at_cursor()
+        if service is None:
+            return
+        self.selected_service = service
+        try:
+            result = self.current_module.execute_action(action, {"service": service})
+        except (OSError, RuntimeError, ValueError) as error:
+            await self._show_result(str(error), success=False, raw=True)
+            return
+        if action == "status":
+            await self._show_result(result, raw=True)
+        else:
+            self.notify(result)
+            await self._populate_module_dashboard()
 
     async def _mount_performance_dashboard(self, content: ScrollableContainer) -> None:
         await content.mount(Static("Visor de tareas", classes="section-title"))
@@ -579,6 +649,7 @@ class SysAdminApp(App):
         form = Vertical(classes="form-container")
         await content.mount(form)
         self.action_inputs = {}
+        self.web_site_revision = ""
         initial_options = []
         for name, spec in action_def.get("params", {}).items():
             if module.name == "network" and action_name == "vpn_disconnect" and name == "config":
@@ -587,6 +658,11 @@ class SysAdminApp(App):
             label = choice_label(module.name, action_name, name)
             editable_label = EDITABLE_CHOICES.get((module.name, name))
             await form.mount(Label(f"{label or name}{optional}"))
+            if module.name == "web_services" and name == "configuracion":
+                control = TextArea("", show_line_numbers=True, id="input_configuracion", disabled=True)
+                self.action_inputs[name] = control
+                await form.mount(control, Static("", id="site_editor_status", markup=False))
+                continue
             if name == "paquete" and package_options is not None:
                 control = Select(
                     [(Text(description), value) for description, value in package_options],
@@ -609,10 +685,18 @@ class SysAdminApp(App):
                 if label:
                     notice = Static("", id=f"choice_status_{name}", markup=False)
                     await form.mount(notice)
-                    initial_options.append(self._load_form_choices(name, control, notice, selected=image))
+                    selected = image if name == "imagen" else ""
+                    if module.name == "web_services" and name == "service" and self.selected_service:
+                        selected = self.selected_service.removesuffix(".service")
+                    initial_options.append(self._load_form_choices(name, control, notice, selected=selected))
                 continue
 
             placeholder = f"{name} ({spec.rstrip('?')})"
+            if module.name == "web_services":
+                placeholder = {
+                    "dominio": "sitio.ejemplo.cl", "raiz": "/var/www/sitio",
+                    "puerto": "80", "destino": "http://127.0.0.1:3000",
+                }.get(name, placeholder)
             if action_name == "run_image":
                 placeholder = {
                     "nombre": "mi-contenedor", "puertos": "8080:80 8443:443",
@@ -630,7 +714,7 @@ class SysAdminApp(App):
                 initial_options.append(self._load_form_choices(name, known, notice))
             await form.mount(control)
             if (module.name, name) in PATH_FIELDS:
-                directory = (module.name, name) == ("storage", "mountpoint")
+                directory = name in {"mountpoint", "raiz"}
                 await form.mount(self._compact_button(
                     "Explorar carpetas" if directory else "Explorar archivos", id=f"pick_{name}",
                 ))
@@ -654,6 +738,9 @@ class SysAdminApp(App):
         if name == "db" and not engine:
             options = []
             message = "Selecciona primero un motor."
+        elif name == "site" and not engine:
+            options = []
+            message = "Selecciona primero un servicio web."
         else:
             try:
                 options = await asyncio.to_thread(load_choices, self.current_module, self.current_action, name, engine)
@@ -685,6 +772,38 @@ class SysAdminApp(App):
                 "db", self.action_inputs["db"], self.query_one("#choice_status_db", Static),
                 engine="" if event.select.is_blank() else event.value,
             )
+        if self.current_module and self.current_module.name == "web_services":
+            if event.select is self.action_inputs.get("service") and "site" in self.action_inputs:
+                await self._load_site_editor()
+                await self._load_form_choices(
+                    "site", self.action_inputs["site"], self.query_one("#choice_status_site", Static),
+                    engine="" if event.select.is_blank() else event.value,
+                )
+            elif event.select is self.action_inputs.get("site"):
+                await self._load_site_editor(load=True)
+
+    async def _load_site_editor(self, *, load: bool = False) -> None:
+        if self.current_action != "site_edit":
+            return
+        editor = self.query_one("#input_configuracion", TextArea)
+        notice = self.query_one("#site_editor_status", Static)
+        editor.disabled = True
+        editor.load_text("")
+        self.web_site_revision = ""
+        notice.update("")
+        service = self.query_one("#input_service", Select)
+        site = self.query_one("#input_site", Select)
+        if not load or service.is_blank() or site.is_blank():
+            return
+        try:
+            content, self.web_site_revision = await asyncio.to_thread(
+                self.current_module.read_site, service.value, site.value,
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            notice.update(str(error))
+            return
+        editor.load_text(content)
+        editor.disabled = False
 
     async def _execute_current_action(self) -> None:
         """Recopila y valida los elementos seleccionados antes de ejecutar."""
@@ -697,6 +816,8 @@ class SysAdminApp(App):
                 value = ",".join(control.selected)
             elif isinstance(control, Select):
                 value = "" if control.is_blank() else control.value
+            elif isinstance(control, TextArea):
+                value = control.text if not control.disabled else ""
             else:
                 value = control.value.strip()
             if value == "":
@@ -728,15 +849,36 @@ class SysAdminApp(App):
                 self._show_package_results,
             )
             return
+        if self.current_module.name == "web_services":
+            if self.current_action == "site_edit":
+                params["revision"] = self.web_site_revision
+            elif self.current_action == "site_delete" and self.confirm_destructive:
+                self.push_screen(ConfirmSiteDeletion(params["site"]), self._delete_selected_site(params))
+                return
         try:
             if self.current_module.name == "network" and self.current_action == "vpn_connect":
                 params["interactive"] = True
             result = self.current_module.execute_action(self.current_action, params) or ""
             success = not result.startswith(("Error:", "Error ("))
-            raw = not success or self.current_action.startswith("logs")
+            raw = not success or self.current_action.startswith("logs") or self.current_module.name == "web_services"
             await self._show_result(result, success=success, raw=raw)
         except Exception as e:
             await self._show_result(str(e), success=False, raw=True)
+
+    def _delete_selected_site(self, params: dict):
+        module = self.current_module
+
+        async def confirmed(accepted: bool) -> None:
+            if not accepted:
+                return
+            try:
+                result = module.execute_action("site_delete", params)
+            except (OSError, RuntimeError, ValueError) as error:
+                await self._show_result(str(error), success=False, raw=True)
+            else:
+                await self._show_result(result, raw=True)
+
+        return confirmed
 
     async def _show_package_results(self, options: list[tuple[str, str]] | None) -> None:
         if options is None:
@@ -899,7 +1041,7 @@ class SysAdminApp(App):
                     field.value = path
                     field.focus()
 
-            self.push_screen(PathPicker(directory=name == "mountpoint"), apply_path)
+            self.push_screen(PathPicker(directory=name in {"mountpoint", "raiz"}), apply_path)
         elif event.button.id == "btn_refresh_image_catalog":
             self._load_image_catalog(refresh=True)
         elif event.button.id == "btn_pull_image":
@@ -921,6 +1063,8 @@ class SysAdminApp(App):
             )
         elif event.button.id == "btn_service_detail":
             await self._show_selected_service_detail()
+        elif event.button.id and event.button.id.startswith("web_"):
+            await self._execute_web_service_control(event.button.id.removeprefix("web_"))
         elif event.button.id == "btn_process_refresh":
             await self._refresh_process_table()
         elif event.button.id == "btn_process_kill":
@@ -930,6 +1074,8 @@ class SysAdminApp(App):
         elif event.button.id and event.button.id.startswith("action_"):
             action_name = event.button.id.replace("action_", "", 1)
             if self.current_module and action_name in self.current_module.actions:
+                if self.current_module.name == "web_services":
+                    self.selected_service = self._web_service_at_cursor()
                 if self.current_module.name == "containers" and action_name == "pull_image":
                     await self._show_image_catalog()
                     return

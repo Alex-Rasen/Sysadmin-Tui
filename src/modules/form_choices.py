@@ -4,12 +4,13 @@ import re
 from pathlib import Path
 
 from src.utils.system import list_active_services
+from src.modules.web_sites import site_layout
 
 # Los formularios de creación conservan los nombres nuevos como texto.
 CHOICE_FIELDS = {
     "containers": {"name": "Contenedor", "imagen": "Imagen local"},
     "network": {"interface": "Interfaz", "config": "Perfil importado", "session": "Sesión VPN"},
-    "web_services": {"service": "Servicio web"},
+    "web_services": {"service": "Servicio web", "site": "Vhost"},
     "databases": {"engine": "Motor", "db": "Base de datos"},
     "backups": {"engine": "Motor", "db": "Base de datos", "file": "Copia de seguridad"},
     "storage": {"device": "Dispositivo"},
@@ -30,6 +31,7 @@ PATH_FIELDS = {
     ("databases", "file"),
     ("automation", "path"),
     ("storage", "mountpoint"),
+    ("web_services", "raiz"),
 }
 
 MULTIPLE_CHOICES = {"extra_services", "keep_services"}
@@ -169,14 +171,18 @@ def load_choices(module, action: str, field: str, engine: str = "") -> list[tupl
             for host in line.partition("#")[0].split()[1:]
         )
     if module.name == "web_services":
-        output = _query(module, "systemctl", "list-unit-files", "--type=service", "--no-legend", "--no-pager")
-        allowed = {"nginx", "apache2", "httpd"}
-        if action != "config_check":
-            allowed.update({"caddy", module.web_server.removesuffix(".service")})
-        return _values(
-            unit.removesuffix(".service") for line in output.splitlines() if (columns := line.split())
-            if (unit := columns[0]).removesuffix(".service") in allowed
-        )
+        if field == "site":
+            return module.site_choices(engine)
+        options = []
+        for record in module.installed_services():
+            service = record["unit"].removesuffix(".service")
+            if action.startswith("site_") or action == "proxy_create":
+                if site_layout(service) is None:
+                    continue
+            if action == "config_check" and service not in {"nginx", "apache2", "httpd", "caddy"}:
+                continue
+            options.append((f"{record['unit']} · {record['active']}", service))
+        return options
     if module.name in {"databases", "backups"}:
         if field == "engine":
             engines = ["postgres", "mysql", "mariadb"]

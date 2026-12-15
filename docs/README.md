@@ -20,6 +20,12 @@ Para acceder a todas las funciones administrativas, invoca el comando con `sudo`
 - Modo CLI directo: `sysadmin-tui <modulo> <accion> [--param valor ...]`
   Ejemplo: `sysadmin-tui containers list --all`
 
+## Servicios Web
+
+- Selecciona un servicio en **Servicios web instalados** para iniciarlo, detenerlo, reiniciarlo, recargarlo o consultar su estado. La tabla incluye servicios detenidos. Para incluir una unidad personalizada, añade su nombre a `modules.web_services.services` en el YAML de configuración.
+- **Crear vhost** pide el dominio y la carpeta de publicación. **Crear proxy inverso** pide el dominio y la URL HTTP o HTTPS del servidor de destino. Los asistentes usan las disposiciones habituales de Nginx y Apache. El asistente de Apache usa el puerto HTTP 80.
+- **Listar vhosts**, **Ver configuración de vhost**, **Editar vhost** y **Eliminar vhost** usan los archivos de configuración del servidor seleccionado. Después de un cambio, el módulo comprueba la configuración y sólo recarga el servicio si está activo. Si falla la validación o la recarga, restaura la configuración anterior.
+
 ## Configuracion
 
 El archivo de configuracion se encuentra en `/etc/sysadmin-tui/config.yaml`. Se puede especificar una ruta alternativa con `--config`.
