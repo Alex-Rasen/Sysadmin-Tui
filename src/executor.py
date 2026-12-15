@@ -21,17 +21,23 @@ class CommandExecutor:
         self.use_sudo = self.sudo_cfg.get("use_sudo", True)
         self.sudo_command = self.sudo_cfg.get("sudo_command", "/usr/bin/sudo")
         self.ask_password = self.sudo_cfg.get("ask_password", False)
+        self.terminal_runner = None
 
     def _needs_shell(self, command: str) -> bool:
         """Detecta comandos que requieren evaluacion de shell."""
         shell_tokens = ("|", "&&", "||", ">", "<", ";", "$(", "`", "*")
         return any(token in command for token in shell_tokens)
 
-    def _build_args(self, command: str | list[str], use_sudo: bool) -> list[str]:
+    def _build_args(
+        self, command: str | list[str], use_sudo: bool, sudo_user: str | None = None,
+    ) -> list[str]:
         sudo_args = []
         if use_sudo and self.use_sudo:
             sudo_args = shlex.split(self.sudo_command)
-            sudo_args.append("-S" if self.ask_password else "-n")
+            if not self.ask_password:
+                sudo_args.append("-n")
+            target_user = sudo_user or self.sudo_cfg.get("sudo_user", "root")
+            sudo_args.extend(["-u", target_user, "--"])
 
         if isinstance(command, list):
             return sudo_args + command
@@ -41,22 +47,28 @@ class CommandExecutor:
 
     def run(self, command: str | list[str], use_sudo: bool = False, check: bool = False,
             input_text: Optional[str] = None, timeout: Optional[int] = None, *,
-            combine_output: bool = False) -> Tuple[int, str, str]:
+            combine_output: bool = False, interactive: bool = False,
+            sudo_user: str | None = None) -> Tuple[int, str, str]:
         """
         Ejecuta un comando y devuelve (returncode, stdout, stderr).
         Si use_sudo=True, antepone sudo al comando.
         """
-        args = self._build_args(command, use_sudo)
-        try:
-            proc = subprocess.run(
-                args,
-                input=input_text,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT if combine_output else subprocess.PIPE,
-                text=True,
-                timeout=timeout,
+        args = self._build_args(command, use_sudo, sudo_user)
+
+        def execute():
+            return subprocess.run(
+                args, input=input_text,
+                stdout=None if interactive else subprocess.PIPE,
+                stderr=None if interactive else (subprocess.STDOUT if combine_output else subprocess.PIPE),
+                text=True, timeout=timeout,
             )
-            return proc.returncode, proc.stdout, proc.stderr or ""
+
+        try:
+            needs_terminal = interactive or (use_sudo and self.use_sudo and self.ask_password)
+            proc = self.terminal_runner(execute) if needs_terminal and self.terminal_runner else execute()
+            return proc.returncode, proc.stdout or "", proc.stderr or ""
+        except KeyboardInterrupt:
+            return 130, "", "Operación cancelada."
         except subprocess.TimeoutExpired:
             return 124, "", "Timeout expirado"
         except FileNotFoundError as e:
@@ -74,13 +86,23 @@ class CommandExecutor:
         self, command: list[str], use_sudo: bool, on_line: Callable[[str], None],
     ) -> Tuple[int, str, str]:
         """Lee las actualizaciones que el programa sólo muestra en una terminal."""
+        needs_terminal = use_sudo and self.use_sudo and self.ask_password
+        if needs_terminal and self.terminal_runner:
+            return self.terminal_runner(
+                lambda: self._stream_terminal_output(command, use_sudo, on_line, detach=False)
+            )
+        return self._stream_terminal_output(command, use_sudo, on_line, detach=not needs_terminal)
+
+    def _stream_terminal_output(
+        self, command: list[str], use_sudo: bool, on_line: Callable[[str], None], *, detach: bool,
+    ) -> Tuple[int, str, str]:
         master, slave = pty.openpty()
         recent_lines: deque[str] = deque(maxlen=20)
         try:
             try:
                 process = subprocess.Popen(
                     self._build_args(command, use_sudo), stdin=subprocess.DEVNULL,
-                    stdout=slave, stderr=slave, start_new_session=True,
+                    stdout=slave, stderr=slave, start_new_session=detach,
                 )
             finally:
                 os.close(slave)

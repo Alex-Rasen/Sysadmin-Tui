@@ -59,7 +59,8 @@ async def test_selectors_pass_existing_targets_to_actions(monkeypatch, tmp_path)
         module_calls.append(command)
         if command == ["openvpn3", "configs-list", "--json"]:
             return 0, json.dumps({profile: {"name": "VPN de prueba"}}), ""
-        if isinstance(command, str) and command.startswith("openvpn3 session-start"):
+        if command == ["openvpn3", "session-start", "--config=VPN de prueba"]:
+            assert kwargs["interactive"]
             return 0, "VPN iniciada", ""
         if isinstance(command, list) and command[1:2] == ["ps"]:
             return 0, "detenido\texited\nactivo\trunning", ""
@@ -86,7 +87,7 @@ async def test_selectors_pass_existing_targets_to_actions(monkeypatch, tmp_path)
             await pilot.press("enter", "down", "enter")
         assert select.value == profile
         await app._execute_current_action()
-        assert f"openvpn3 session-start --config-path {profile}" in module_calls
+        assert ["openvpn3", "session-start", "--config=VPN de prueba"] in module_calls
 
         await app._show_module_by_index(modules.index("containers"))
         app.state = "form"

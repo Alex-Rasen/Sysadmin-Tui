@@ -8,12 +8,14 @@ Proporciona una interfaz interactiva completa:
 """
 import asyncio
 import re
+from contextlib import ExitStack
+from threading import get_ident
 from typing import Optional, Dict, Any, List
 from rich.markup import escape
 from rich.text import Text
 from textual import work
 from textual.timer import Timer
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.containers import Horizontal, ItemGrid, Vertical, ScrollableContainer
 from textual.widgets import Header, Footer, Static, ListView, ListItem, Label, Input, Button, DataTable, Select, ProgressBar, SelectionList
 from textual.binding import Binding
@@ -165,6 +167,7 @@ class SysAdminApp(App):
         self.confirm_destructive = confirm_destructive
         self.logger = AuditLogger(self.config.audit_log)
         self.executor = CommandExecutor(self.config)
+        self.executor.terminal_runner = self._run_in_terminal
         self.registry = ModuleRegistry()
         self.current_module: Optional[BaseModule] = None
         self.current_action: Optional[str] = None
@@ -212,10 +215,28 @@ class SysAdminApp(App):
         yield Footer()
 
     async def on_mount(self) -> None:
+        self._terminal_thread = get_ident()
         self.query_one("#module_list", ListView).focus()
         self._populate_module_list()
         self.performance_refresh_timer = self.set_interval(2.0, self._refresh_process_table)
         await self._show_initial_module()
+
+    def _run_in_terminal(self, command):
+        if get_ident() != self._terminal_thread:
+            return self.call_from_thread(self._run_in_terminal, command)
+        failure = None
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(self.suspend())
+            except SuspendNotSupported:
+                pass
+            try:
+                result = command()
+            except (Exception, KeyboardInterrupt) as error:
+                failure = error
+        if failure is not None:
+            raise failure
+        return result
 
     def _populate_module_list(self) -> None:
         """Llena la lista de modulos en la barra lateral."""
@@ -284,6 +305,8 @@ class SysAdminApp(App):
         actions = ItemGrid(classes="action-grid", min_column_width=24)
         await content.mount(actions)
         for action_name, action_def in self.current_module.actions.items():
+            if not action_def.get("show_in_dashboard", True):
+                continue
             desc = action_def.get("description", action_name)
             await actions.mount(self._compact_button(desc, id=f"action_{action_name}"))
         await actions.mount(self._compact_button("Detalle del servicio seleccionado", id="btn_service_detail", variant="primary"))
@@ -510,7 +533,10 @@ class SysAdminApp(App):
         ]
         return filtered[:25]
 
-    async def _show_form(self, action_name: str, *, image: str = "") -> None:
+    async def _show_form(
+        self, action_name: str, *, image: str = "",
+        package_options: list[tuple[str, str]] | None = None,
+    ) -> None:
         """Muestra selectores para elementos existentes y campos para datos nuevos."""
         module = self.current_module
         self.current_action = action_name
@@ -529,6 +555,15 @@ class SysAdminApp(App):
             label = choice_label(module.name, action_name, name)
             editable_label = EDITABLE_CHOICES.get((module.name, name))
             await form.mount(Label(f"{label or name}{optional}"))
+            if name == "paquete" and package_options is not None:
+                control = Select(
+                    [(Text(description), value) for description, value in package_options],
+                    prompt="Selecciona un paquete", id="input_paquete",
+                )
+                self.action_inputs[name] = control
+                await form.mount(control)
+                control.focus()
+                continue
             if label or spec.rstrip("?") == "bool":
                 if name in MULTIPLE_CHOICES:
                     control = SelectionList(id=f"input_{name}")
@@ -569,7 +604,10 @@ class SysAdminApp(App):
                 ))
 
         await form.mount(ItemGrid(
-            self._compact_button("Ejecutar", id="btn_execute", variant="primary"),
+            self._compact_button(
+                "Instalar" if package_options is not None else "Ejecutar",
+                id="btn_execute", variant="primary",
+            ),
             self._compact_button("Volver", id="btn_back"),
             classes="action-grid", min_column_width=15,
         ))
@@ -653,9 +691,18 @@ class SysAdminApp(App):
                 self._run_container_image_action("run_image", params, button)
             return
         try:
+            if self.current_module.name == "network" and self.current_action == "vpn_connect":
+                params["interactive"] = True
             result = self.current_module.execute_action(self.current_action, params) or ""
+            if self.current_module.name == "packages" and self.current_action == "search":
+                options = self.current_module.search_results(result)
+                if options:
+                    await self._show_form("install", package_options=options)
+                else:
+                    await self._show_result("No se encontraron paquetes.", raw=True)
+                return
             success = not result.startswith(("Error:", "Error ("))
-            raw = not success or self.current_action.startswith("logs")
+            raw = not success or self.current_action.startswith("logs") or self.current_module.name == "packages"
             await self._show_result(result, success=success, raw=raw)
         except Exception as e:
             await self._show_result(str(e), success=False, raw=True)

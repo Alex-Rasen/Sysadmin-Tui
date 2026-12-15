@@ -11,6 +11,7 @@ from src.modules import monitoring
 from src.modules import automation
 from src.modules import users
 from src.modules import updates
+from src.modules import packages
 from src.modules import backups
 from src.modules import virtualization
 from src.modules import audit

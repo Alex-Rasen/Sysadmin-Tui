@@ -50,7 +50,8 @@ class Module(BaseModule):
         if not eng:
             return "No hay motor de BD especificado"
         if eng in ["postgres", "postgresql"]:
-            return self.run_command("sudo -u postgres psql -l")[1]
+            code, out, err = self.run_command(["psql", "-l"], use_sudo=True, sudo_user="postgres")
+            return out if code == 0 else f"Error: {err}"
         elif eng in ["mysql", "mariadb"]:
             return self.run_command("mysql -e 'SHOW DATABASES;'")[1]
         else:

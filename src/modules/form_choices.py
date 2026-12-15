@@ -45,8 +45,11 @@ def choice_label(module, action: str, field: str) -> str | None:
     return CHOICE_FIELDS.get(module, {}).get(field)
 
 
-def _query(module, *args: str, use_sudo: bool = False) -> str:
-    code, out, err = module.executor.run(list(args), use_sudo=use_sudo, timeout=8)
+def _query(module, *args: str, use_sudo: bool = False, sudo_user: str | None = None) -> str:
+    sudo_options = {"sudo_user": sudo_user} if sudo_user else {}
+    code, out, err = module.executor.run(
+        list(args), use_sudo=use_sudo, timeout=None if use_sudo else 8, **sudo_options,
+    )
     if code != 0:
         raise RuntimeError((err or out).strip() or f"No se pudo consultar {args[0]}.")
     return out
@@ -56,7 +59,7 @@ def _values(values) -> list[tuple[str, str]]:
     return [(value, value) for value in sorted(set(filter(None, values)), key=str.casefold)]
 
 
-def _vpn_profiles(module) -> list[tuple[str, str]]:
+def vpn_profiles(module) -> list[tuple[str, str]]:
     try:
         profiles = json.loads(_query(module, "openvpn3", "configs-list", "--json"))
     except (RuntimeError, ValueError):
@@ -70,10 +73,14 @@ def _vpn_profiles(module) -> list[tuple[str, str]]:
                 profiles[lines[0].strip()] = {"name": name}
     if not isinstance(profiles, dict):
         raise ValueError("Formato de perfiles OpenVPN 3 no reconocido.")
-    entries = [
+    return [
         (entry["name"], path) for path, entry in profiles.items()
         if path.startswith(VPN_CONFIG_PREFIX) and isinstance(entry, dict) and entry.get("name")
     ]
+
+
+def _vpn_profiles(module) -> list[tuple[str, str]]:
+    entries = vpn_profiles(module)
     counts = {}
     for name, _ in entries:
         counts[name] = counts.get(name, 0) + 1
@@ -118,8 +125,9 @@ def _container_choices(module, action: str, field: str) -> list[tuple[str, str]]
 def _databases(module, engine: str) -> list[tuple[str, str]]:
     if engine == "postgres":
         output = _query(
-            module, "sudo", "-n", "-u", "postgres", "psql", "-At", "-c",
+            module, "psql", "-At", "-c",
             "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate",
+            use_sudo=True, sudo_user="postgres",
         )
     elif engine in {"mysql", "mariadb"}:
         output = _query(module, "mysql", "--batch", "--skip-column-names", "-e", "SHOW DATABASES")

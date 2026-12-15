@@ -10,15 +10,15 @@ Aplicacion de consola interactiva para administracion de servidores Linux.
 
 1. Clonar o copiar el repositorio.
 2. Ejecutar `./install.sh` como usuario normal (requiere sudo para directorios del sistema).
-3. Usar el comando `sudo sysadmin-tui` para iniciar la interfaz interactiva con acceso a todas las funciones.
+3. Iniciar con `sysadmin-tui` desde la cuenta que importó los perfiles de OpenVPN 3. Las operaciones administrativas usan `sudo` según la configuración y los permisos de esa cuenta.
 
 ## Uso
 
 Para acceder a todas las funciones administrativas, invoca el comando con `sudo`.
 
-- Modo interactivo: `sudo sysadmin-tui`
-- Modo CLI directo: `sudo sysadmin-tui <modulo> <accion> [--param valor ...]`
-  Ejemplo: `sudo sysadmin-tui containers list --all`
+- Modo interactivo: `sysadmin-tui`
+- Modo CLI directo: `sysadmin-tui <modulo> <accion> [--param valor ...]`
+  Ejemplo: `sysadmin-tui containers list --all`
 
 ## Configuracion
 

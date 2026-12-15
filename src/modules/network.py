@@ -4,7 +4,7 @@ Modulo de gestion de red.
 import shlex
 
 from src.modules.base import BaseModule, ModuleRegistry
-from src.modules.form_choices import VPN_CONFIG_PREFIX
+from src.modules.form_choices import VPN_CONFIG_PREFIX, vpn_profiles
 from src.utils.system import get_ip_addresses, get_routes, get_dns_servers, list_interfaces
 
 
@@ -156,9 +156,22 @@ class Module(BaseModule):
         code, out, err = self.run_command(command)
         return self._format_result(code, out, err, "Configuracion VPN importada")
 
-    def action_vpn_connect(self, config) -> str:
-        option = "--config-path" if config.startswith(VPN_CONFIG_PREFIX) else "--config"
-        code, out, err = self.run_command(f"openvpn3 session-start {option} {self._q(config)}")
+    def action_vpn_connect(self, config, *, interactive=False) -> str:
+        if config.startswith(VPN_CONFIG_PREFIX):
+            profiles = vpn_profiles(self)
+            name = next((name for name, path in profiles if path == config), None)
+            if not name:
+                raise ValueError("El perfil seleccionado ya no está disponible. Vuelve a abrir la lista.")
+            if sum(profile_name == name for profile_name, _ in profiles) > 1:
+                raise ValueError(f"Hay varios perfiles llamados {name}. Asígnales nombres únicos en OpenVPN 3.")
+            config = name
+        if interactive:
+            command = ["openvpn3", "session-start", f"--config={config}"]
+            code, out, err = self.run_command(command, interactive=True)
+        else:
+            code, out, err = self.run_command(f"openvpn3 session-start --config {self._q(config)}")
+        if interactive and code != 0 and not (out or err):
+            err = "OpenVPN 3 no pudo conectar. El detalle quedó en la terminal."
         return self._format_result(code, out, err, f"Conexion VPN iniciada: {config}")
 
     def action_vpn_disconnect(self, session="", config="") -> str:
