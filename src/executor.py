@@ -1,9 +1,14 @@
 """
 Ejecutor seguro de comandos del sistema con soporte para sudo.
 """
-import subprocess
+import errno
+import os
+import pty
+import re
 import shlex
-from typing import Optional, Tuple
+import subprocess
+from collections import deque
+from typing import Callable, Optional, Tuple
 from src.config import AppConfig
 
 
@@ -62,3 +67,43 @@ class CommandExecutor:
         if code == 0:
             return out.strip()
         return None
+
+    def run_with_terminal_output(
+        self, command: list[str], use_sudo: bool, on_line: Callable[[str], None],
+    ) -> Tuple[int, str, str]:
+        """Lee las actualizaciones que el programa sólo muestra en una terminal."""
+        master, slave = pty.openpty()
+        recent_lines: deque[str] = deque(maxlen=20)
+        try:
+            try:
+                process = subprocess.Popen(
+                    self._build_args(command, use_sudo), stdin=subprocess.DEVNULL,
+                    stdout=slave, stderr=slave, start_new_session=True,
+                )
+            finally:
+                os.close(slave)
+            with process:
+                pending = b""
+                while True:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError as error:
+                        if error.errno != errno.EIO:
+                            raise
+                        chunk = b""
+                    lines = re.split(rb"[\r\n]", pending + chunk)
+                    pending = lines.pop() if chunk else b""
+                    for raw_line in lines:
+                        line = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", raw_line).decode(errors="replace").strip()
+                        if line:
+                            recent_lines.append(line)
+                            on_line(line)
+                    if not chunk:
+                        break
+                code = process.wait()
+        except FileNotFoundError as error:
+            return 127, "", str(error)
+        finally:
+            os.close(master)
+        output = "\n".join(recent_lines)
+        return (code, "", output) if code else (code, output, "")

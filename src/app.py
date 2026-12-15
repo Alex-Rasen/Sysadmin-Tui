@@ -14,7 +14,7 @@ from textual import work
 from textual.timer import Timer
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, ItemGrid, Vertical, ScrollableContainer
-from textual.widgets import Header, Footer, Static, ListView, ListItem, Label, Input, Button, DataTable, Select
+from textual.widgets import Header, Footer, Static, ListView, ListItem, Label, Input, Button, DataTable, Select, ProgressBar
 from textual.binding import Binding
 from textual.message import Message
 
@@ -28,10 +28,17 @@ from src.utils.system import list_active_services
 
 
 class ContainerImageActionCompleted(Message):
-    def __init__(self, button: Button, result: str) -> None:
+    def __init__(self, button: Button, result: str, *, success: bool) -> None:
         super().__init__()
         self.button = button
         self.result = result
+        self.success = success
+
+
+class ImagePullProgress(Message):
+    def __init__(self, percent: int) -> None:
+        super().__init__()
+        self.percent = percent
 
 
 class SysAdminApp(App):
@@ -60,6 +67,16 @@ class SysAdminApp(App):
     }
     #services_table.container-services {
         height: 6;
+    }
+    #image_pull_status {
+        height: auto;
+        padding: 0 1;
+    }
+    #image_pull_progress {
+        width: 100%;
+    }
+    #image_pull_progress Bar {
+        width: 1fr;
     }
     #container_images_table {
         height: 10;
@@ -149,6 +166,8 @@ class SysAdminApp(App):
         self.process_sort_by: str = "cpu"
         self.process_sort_descending = True
         self.performance_refresh_timer: Optional[Timer] = None
+        self.image_pull_active = False
+        self.quit_after_image_pull = False
         self.state: str = "modules"  # "modules", "dashboard", "form", "result"
 
     SERVICE_KEYWORDS = {
@@ -171,6 +190,10 @@ class SysAdminApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header()
+        with Vertical(id="image_pull_status") as status:
+            status.display = False
+            yield Static("", id="image_pull_label", markup=False)
+            yield ProgressBar(show_eta=False, id="image_pull_progress")
         with Horizontal():
             with Vertical(id="sidebar"):
                 yield Static("MODULOS", classes="sidebar-title")
@@ -349,22 +372,27 @@ class SysAdminApp(App):
 
     async def _mount_container_images(self, content: ScrollableContainer) -> None:
         """Muestra las imagenes disponibles del runtime de contenedores."""
-        if not self.current_module:
-            return
-        await content.mount(Static("Imagenes disponibles (Enter para arrancar)", classes="section-title"))
-        result = self.current_module.execute_action("images", {}) or ""
         image_table = DataTable(id="container_images_table")
         image_table.cursor_type = "row"
         image_table.add_columns("Repositorio", "Etiqueta", "ID", "Tamaño")
+        detail = Static("", id="container_images_detail", markup=False, classes="status-panel")
+        await content.mount(
+            Static("Imagenes disponibles (Enter para arrancar)", classes="section-title"),
+            detail, image_table,
+        )
+        self._refresh_container_images(image_table, detail)
+
+    def _refresh_container_images(self, image_table: DataTable, detail: Static) -> None:
+        result = self.current_module.execute_action("images", {}) or ""
+        image_table.clear()
         if not result.startswith("Error:"):
             for line in result.splitlines()[1:]:
                 cells = self._split_columns(line)
                 if len(cells) == 4:
                     image_table.add_row(*cells)
-        if not image_table.row_count:
-            detail = result if result.startswith("Error:") else "Sin imágenes disponibles"
-            await content.mount(Static(detail, markup=False, classes="status-panel"))
-        await content.mount(image_table)
+        detail.display = not image_table.row_count
+        if detail.display:
+            detail.update(result if result.startswith("Error:") else "Sin imágenes disponibles")
 
     async def _show_image_catalog(self) -> None:
         self.state = "image_catalog"
@@ -395,7 +423,7 @@ class SysAdminApp(App):
         status = self.query_one("#image_catalog_status", Static)
         refresh_button = self.query_one("#btn_refresh_image_catalog", Button)
         pull_button = self.query_one("#btn_pull_image", Button)
-        refresh_button.disabled = pull_button.disabled = True
+        catalog.disabled = refresh_button.disabled = pull_button.disabled = True
         status.update("Cargando catálogo…")
         names, message = await asyncio.to_thread(module.image_catalog, refresh)
         if catalog not in self.query(Select):
@@ -406,7 +434,8 @@ class SysAdminApp(App):
             catalog.value = selected
         status.update(message)
         refresh_button.disabled = False
-        pull_button.disabled = not names
+        catalog.disabled = not names
+        pull_button.disabled = catalog.disabled or self.image_pull_active
         if names:
             catalog.focus()
 
@@ -414,26 +443,50 @@ class SysAdminApp(App):
     async def _run_container_image_action(self, action: str, params: dict, button: Button) -> None:
         module = self.current_module
         button.disabled = True
-        pull = action == "pull_image"
-        refresh_button = self.query_one("#btn_refresh_image_catalog", Button) if pull else None
-        if refresh_button is not None:
-            refresh_button.disabled = True
-        self.notify("Descargando imagen…" if pull else "Arrancando contenedor…")
+        if action == "pull_image":
+            params = {**params, "progress": lambda percent: self.post_message(ImagePullProgress(percent))}
+        else:
+            self.notify("Arrancando contenedor…")
         try:
             result = await asyncio.to_thread(module.execute_action, action, params)
         except (OSError, RuntimeError, ValueError) as error:
-            self.notify(escape(str(error)), severity="error", timeout=8)
+            self.post_message(ContainerImageActionCompleted(button, str(error), success=False))
         else:
-            self.post_message(ContainerImageActionCompleted(button, result))
-        finally:
-            button.disabled = False
-            if refresh_button is not None:
-                refresh_button.disabled = False
+            self.post_message(ContainerImageActionCompleted(button, result, success=True))
+
+    def on_image_pull_progress(self, event: ImagePullProgress) -> None:
+        if self.image_pull_active:
+            self.query_one("#image_pull_progress", ProgressBar).update(total=100, progress=event.percent)
 
     async def on_container_image_action_completed(self, event: ContainerImageActionCompleted) -> None:
-        self.notify(escape(event.result))
-        if event.button in self.query(Button):
-            await self._go_back()
+        pull = event.button.id == "btn_pull_image"
+        event.button.disabled = False
+        if pull:
+            self.image_pull_active = False
+            label = self.query_one("#image_pull_label", Static)
+            bar = self.query_one("#image_pull_progress", ProgressBar)
+            if event.success:
+                label.update(event.result)
+                bar.update(total=100, progress=100)
+            else:
+                label.update("La descarga de la imagen falló")
+                bar.display = False
+            for catalog in self.query("#image_catalog").results(Select):
+                self.query_one("#btn_pull_image", Button).disabled = catalog.disabled
+        if not event.success:
+            self.notify(escape(event.result), severity="error", timeout=8)
+        else:
+            if not pull:
+                self.notify(escape(event.result))
+            if event.button in self.query(Button):
+                await self._go_back()
+            elif pull and self.state == "dashboard":
+                for image_table in self.query("#container_images_table").results(DataTable):
+                    self._refresh_container_images(image_table, self.query_one("#container_images_detail", Static))
+        if pull and self.quit_after_image_pull:
+            self.quit_after_image_pull = False
+            if event.success:
+                await super().action_quit()
 
     def _services_for_current_module(self) -> List[Dict[str, str]]:
         if not self.current_module:
@@ -627,6 +680,13 @@ class SysAdminApp(App):
     async def action_go_back(self) -> None:
         await self._go_back()
 
+    async def action_quit(self) -> None:
+        if self.image_pull_active:
+            self.quit_after_image_pull = True
+            self.notify("La aplicación se cerrará cuando Docker termine la descarga.")
+            return
+        await super().action_quit()
+
     def action_show_help(self) -> None:
         self.notify("Ayuda no implementada aun", severity="information")
 
@@ -652,11 +712,19 @@ class SysAdminApp(App):
         elif event.button.id == "btn_refresh_image_catalog":
             self._load_image_catalog(refresh=True)
         elif event.button.id == "btn_pull_image":
+            if self.image_pull_active:
+                return
             catalog = self.query_one("#image_catalog", Select)
             if catalog.is_blank():
                 self.notify("Selecciona una imagen del catálogo.", severity="warning")
                 return
             tag = self.query_one("#image_tag", Input).value.strip() or "latest"
+            self.image_pull_active = True
+            self.query_one("#image_pull_status", Vertical).display = True
+            self.query_one("#image_pull_label", Static).update(f"Descargando {catalog.value}:{tag}")
+            bar = self.query_one("#image_pull_progress", ProgressBar)
+            bar.display = True
+            bar.update(total=None, progress=0)
             self._run_container_image_action(
                 "pull_image", {"imagen": catalog.value, "etiqueta": tag}, event.button,
             )

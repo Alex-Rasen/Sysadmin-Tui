@@ -2,7 +2,7 @@
 Clase base para todos los modulos funcionales y registro de modulos.
 """
 import abc
-from typing import Dict, Type, List, Optional, Any, Tuple
+from typing import Callable, Dict, Type, List, Optional, Any, Tuple
 from src.config import AppConfig
 from src.executor import CommandExecutor
 from src.logger import AuditLogger
@@ -83,8 +83,15 @@ class BaseModule(abc.ABC):
                 i += 1
         return result
 
-    def run_command(self, command: str | list[str], use_sudo: bool = False) -> Tuple[int, str, str]:
+    def run_command(
+        self, command: str | list[str], use_sudo: bool = False, *,
+        on_terminal_line: Callable[[str], None] | None = None,
+    ) -> Tuple[int, str, str]:
         """Conveniencia para ejecutar comandos."""
+        if on_terminal_line is not None:
+            if not isinstance(command, list):
+                raise TypeError("La salida interactiva requiere una lista de argumentos.")
+            return self.executor.run_with_terminal_output(command, use_sudo, on_terminal_line)
         return self.executor.run(command, use_sudo)
 
 

@@ -7,6 +7,7 @@ import re
 import shlex
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Callable
 from urllib.request import urlopen
 
 from src.modules.base import BaseModule, ModuleRegistry
@@ -23,7 +24,10 @@ class Module(BaseModule):
         "restart": {"description": "Reiniciar contenedor", "params": {"name": "str"}},
         "logs": {"description": "Ver logs de contenedor", "params": {"name": "str"}},
         "images": {"description": "Listar imagenes", "params": {}},
-        "pull_image": {"description": "Descargar Imagenes", "params": {"imagen": "str", "etiqueta": "str?"}},
+        "pull_image": {
+            "description": "Descargar Imagenes", "params": {"imagen": "str", "etiqueta": "str?"},
+            "sensitive_params": ("progress",),
+        },
         "run_image": {
             "description": "Arrancar imagen local",
             "params": {
@@ -131,11 +135,42 @@ class Module(BaseModule):
             if isinstance(entry, str) and re.fullmatch(r"[a-z0-9]+(?:[._-][a-z0-9]+)*", entry)
         })
 
-    def action_pull_image(self, imagen: str, etiqueta: str = "latest") -> str:
+    def action_pull_image(
+        self, imagen: str, etiqueta: str = "latest", *,
+        progress: Callable[[int], None] | None = None,
+    ) -> str:
         if not self._catalog_names([imagen]) or not re.fullmatch(r"[\w][\w.-]{0,127}", etiqueta, re.ASCII):
             raise ValueError("Indica un nombre de imagen oficial y una etiqueta válida.")
         reference = f"docker.io/library/{imagen}:{etiqueta}"
-        code, out, err = self.run_command([self.runtime, "pull", reference])
+        command = [self.runtime, "pull", reference]
+        if progress is None:
+            code, out, err = self.run_command(command)
+        else:
+            layers: dict[str, float] = {}
+            last_percent = None
+
+            def update_progress(line: str) -> None:
+                nonlocal last_percent
+                layer = re.fullmatch(r"([0-9a-f]{12,64}): (.+)", line)
+                if not layer:
+                    return
+                layer_id, status = layer.groups()
+                bar = re.match(r"Downloading \[([=> ]+)\]", status)
+                if bar:
+                    cells = bar[1]
+                    layers[layer_id] = cells.count("=") / len(cells)
+                elif status in {"Download complete", "Pull complete", "Already exists", "Verifying Checksum"} or status.startswith("Extracting"):
+                    layers[layer_id] = 1.0
+                elif status in {"Pulling fs layer", "Waiting"}:
+                    layers.setdefault(layer_id, 0.0)
+                else:
+                    return
+                percent = min(99, int(100 * sum(layers.values()) / len(layers)))
+                if percent != last_percent:
+                    progress(percent)
+                    last_percent = percent
+
+            code, out, err = self.run_command(command, on_terminal_line=update_progress)
         if code != 0:
             raise RuntimeError(err.strip() or out.strip() or "No se pudo descargar la imagen.")
         return f"Imagen descargada: {reference}"
