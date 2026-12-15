@@ -22,17 +22,19 @@ class CommandExecutor:
         shell_tokens = ("|", "&&", "||", ">", "<", ";", "$(", "`", "*")
         return any(token in command for token in shell_tokens)
 
-    def _build_args(self, command: str, use_sudo: bool) -> list[str]:
+    def _build_args(self, command: str | list[str], use_sudo: bool) -> list[str]:
         sudo_args = []
         if use_sudo and self.use_sudo:
             sudo_args = shlex.split(self.sudo_command)
             sudo_args.append("-S" if self.ask_password else "-n")
 
+        if isinstance(command, list):
+            return sudo_args + command
         if self._needs_shell(command):
             return sudo_args + ["bash", "-lc", command]
         return sudo_args + shlex.split(command)
 
-    def run(self, command: str, use_sudo: bool = False, check: bool = False,
+    def run(self, command: str | list[str], use_sudo: bool = False, check: bool = False,
             input_text: Optional[str] = None, timeout: Optional[int] = None) -> Tuple[int, str, str]:
         """
         Ejecuta un comando y devuelve (returncode, stdout, stderr).

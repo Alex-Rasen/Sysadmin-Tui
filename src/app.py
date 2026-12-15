@@ -6,13 +6,17 @@ Proporciona una interfaz interactiva completa:
 - Formulario dinamico para parametros de la accion
 - Ejecucion y muestra de resultados
 """
+import asyncio
 import re
 from typing import Optional, Dict, Any, List
+from rich.markup import escape
+from textual import work
 from textual.timer import Timer
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, ItemGrid, Vertical, ScrollableContainer
-from textual.widgets import Header, Footer, Static, ListView, ListItem, Label, Input, Button, DataTable
+from textual.widgets import Header, Footer, Static, ListView, ListItem, Label, Input, Button, DataTable, Select
 from textual.binding import Binding
+from textual.message import Message
 
 # Importar modulo para registrar todos los modulos
 import src.modules  # noqa: F401
@@ -21,6 +25,13 @@ from src.logger import AuditLogger
 from src.executor import CommandExecutor
 from src.modules.base import ModuleRegistry, BaseModule
 from src.utils.system import list_active_services
+
+
+class ContainerImageActionCompleted(Message):
+    def __init__(self, button: Button, result: str) -> None:
+        super().__init__()
+        self.button = button
+        self.result = result
 
 
 class SysAdminApp(App):
@@ -46,6 +57,9 @@ class SysAdminApp(App):
     #services_table {
         height: 14;
         margin-bottom: 1;
+    }
+    #services_table.container-services {
+        height: 6;
     }
     #container_images_table {
         height: 10;
@@ -212,7 +226,10 @@ class SysAdminApp(App):
             await self._mount_performance_dashboard(content)
             return
         await content.mount(Static("Servicios activos", classes="section-title"))
-        table = DataTable(id="services_table")
+        table = DataTable(
+            id="services_table",
+            classes="container-services" if self.current_module.name == "containers" else None,
+        )
         table.cursor_type = "row"
         table.add_columns("Servicio", "Estado", "Detalle")
         services = self._services_for_current_module()
@@ -334,18 +351,89 @@ class SysAdminApp(App):
         """Muestra las imagenes disponibles del runtime de contenedores."""
         if not self.current_module:
             return
-        await content.mount(Static("Imagenes disponibles", classes="section-title"))
-        result = self.current_module.execute_action("images", {})
-        rows = self._result_rows(result or "")
+        await content.mount(Static("Imagenes disponibles (Enter para arrancar)", classes="section-title"))
+        result = self.current_module.execute_action("images", {}) or ""
         image_table = DataTable(id="container_images_table")
         image_table.cursor_type = "row"
-        if not rows:
-            rows = [{"Repositorio": "-", "Etiqueta": "-", "ID": "-", "Tamano": self._friendly_result_message(result or "Sin imagenes disponibles", True)}]
-        columns = self._normalize_columns(rows)
-        image_table.add_columns(*columns)
-        for row in rows:
-            image_table.add_row(*(row.get(column, "") for column in columns))
+        image_table.add_columns("Repositorio", "Etiqueta", "ID", "Tamaño")
+        if not result.startswith("Error:"):
+            for line in result.splitlines()[1:]:
+                cells = self._split_columns(line)
+                if len(cells) == 4:
+                    image_table.add_row(*cells)
+        if not image_table.row_count:
+            detail = result if result.startswith("Error:") else "Sin imágenes disponibles"
+            await content.mount(Static(detail, markup=False, classes="status-panel"))
         await content.mount(image_table)
+
+    async def _show_image_catalog(self) -> None:
+        self.state = "image_catalog"
+        content = self.query_one("#content_scroll", ScrollableContainer)
+        await content.remove_children()
+        catalog = Select([], prompt="Selecciona una imagen oficial", id="image_catalog")
+        status = Static("", id="image_catalog_status", markup=False)
+        buttons = ItemGrid(
+            self._compact_button("Descargar", id="btn_pull_image", variant="primary"),
+            self._compact_button("Actualizar catálogo", id="btn_refresh_image_catalog"),
+            self._compact_button("Volver", id="btn_back"),
+            classes="action-grid",
+            min_column_width=20,
+        )
+        await content.mount(
+            Static("Descargar Imagenes", classes="content-title"),
+            status,
+            catalog,
+            Input(placeholder="Etiqueta (por defecto: latest)", id="image_tag"),
+            buttons,
+        )
+        self._load_image_catalog()
+
+    @work
+    async def _load_image_catalog(self, refresh: bool = False) -> None:
+        module = self.current_module
+        catalog = self.query_one("#image_catalog", Select)
+        status = self.query_one("#image_catalog_status", Static)
+        refresh_button = self.query_one("#btn_refresh_image_catalog", Button)
+        pull_button = self.query_one("#btn_pull_image", Button)
+        refresh_button.disabled = pull_button.disabled = True
+        status.update("Cargando catálogo…")
+        names, message = await asyncio.to_thread(module.image_catalog, refresh)
+        if catalog not in self.query(Select):
+            return
+        selected = catalog.value
+        catalog.set_options((name, name) for name in names)
+        if selected in names:
+            catalog.value = selected
+        status.update(message)
+        refresh_button.disabled = False
+        pull_button.disabled = not names
+        if names:
+            catalog.focus()
+
+    @work(description="Ejecutar operación de imagen")
+    async def _run_container_image_action(self, action: str, params: dict, button: Button) -> None:
+        module = self.current_module
+        button.disabled = True
+        pull = action == "pull_image"
+        refresh_button = self.query_one("#btn_refresh_image_catalog", Button) if pull else None
+        if refresh_button is not None:
+            refresh_button.disabled = True
+        self.notify("Descargando imagen…" if pull else "Arrancando contenedor…")
+        try:
+            result = await asyncio.to_thread(module.execute_action, action, params)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.notify(escape(str(error)), severity="error", timeout=8)
+        else:
+            self.post_message(ContainerImageActionCompleted(button, result))
+        finally:
+            button.disabled = False
+            if refresh_button is not None:
+                refresh_button.disabled = False
+
+    async def on_container_image_action_completed(self, event: ContainerImageActionCompleted) -> None:
+        self.notify(escape(event.result))
+        if event.button in self.query(Button):
+            await self._go_back()
 
     def _services_for_current_module(self) -> List[Dict[str, str]]:
         if not self.current_module:
@@ -360,7 +448,7 @@ class SysAdminApp(App):
         ]
         return filtered[:25]
 
-    async def _show_form(self, action_name: str) -> None:
+    async def _show_form(self, action_name: str, *, image: str = "") -> None:
         """Muestra un formulario para los parametros de la accion."""
         self.current_action = action_name
         action_def = self.current_module.actions[action_name]
@@ -377,7 +465,19 @@ class SysAdminApp(App):
             type_str = param_type.rstrip("?") if is_optional else param_type
             label = f"{param_name} ({type_str})" + (" [opcional]" if is_optional else "")
             await form_container.mount(Label(label))
-            input_widget = Input(placeholder=label, id=f"input_{param_name}")
+            placeholder = label
+            if action_name == "run_image":
+                placeholder = {
+                    "imagen": "alpine:latest", "nombre": "mi-contenedor",
+                    "puertos": "8080:80 8443:443", "volumenes": "datos:/data",
+                    "entorno": "CLAVE=valor", "comando": "sleep 60",
+                }[param_name]
+            input_widget = Input(
+                value=image if param_name == "imagen" else "",
+                placeholder=placeholder,
+                id=f"input_{param_name}",
+                password=action_name == "run_image" and param_name == "entorno",
+            )
             await form_container.mount(input_widget)
             self.action_inputs[param_name] = input_widget
         execute_btn = Button("Ejecutar", variant="primary", id="btn_execute")
@@ -401,6 +501,11 @@ class SysAdminApp(App):
                         return
                 else:
                     params[param_name] = value
+        if self.current_module.name == "containers" and self.current_action == "run_image":
+            button = self.query_one("#btn_execute", Button)
+            if not button.disabled:
+                self._run_container_image_action("run_image", params, button)
+            return
         try:
             result = self.current_module.execute_action(self.current_action, params)
             await self._show_result(result, success=True)
@@ -511,7 +616,7 @@ class SysAdminApp(App):
         if self.state == "dashboard":
             self.state = "modules"
             self.query_one("#module_list", ListView).focus()
-        elif self.state == "form":
+        elif self.state in {"form", "image_catalog"}:
             self.state = "dashboard"
             await self._populate_module_dashboard()
         elif self.state == "result":
@@ -544,6 +649,17 @@ class SysAdminApp(App):
             await self._execute_current_action()
         elif event.button.id == "btn_back":
             await self._go_back()
+        elif event.button.id == "btn_refresh_image_catalog":
+            self._load_image_catalog(refresh=True)
+        elif event.button.id == "btn_pull_image":
+            catalog = self.query_one("#image_catalog", Select)
+            if catalog.is_blank():
+                self.notify("Selecciona una imagen del catálogo.", severity="warning")
+                return
+            tag = self.query_one("#image_tag", Input).value.strip() or "latest"
+            self._run_container_image_action(
+                "pull_image", {"imagen": catalog.value, "etiqueta": tag}, event.button,
+            )
         elif event.button.id == "btn_service_detail":
             await self._show_selected_service_detail()
         elif event.button.id == "btn_process_refresh":
@@ -555,6 +671,9 @@ class SysAdminApp(App):
         elif event.button.id and event.button.id.startswith("action_"):
             action_name = event.button.id.replace("action_", "", 1)
             if self.current_module and action_name in self.current_module.actions:
+                if self.current_module.name == "containers" and action_name == "pull_image":
+                    await self._show_image_catalog()
+                    return
                 params_spec = self.current_module.actions[action_name].get("params", {})
                 self.current_action = action_name
                 if params_spec:
@@ -564,7 +683,7 @@ class SysAdminApp(App):
                     self.action_inputs = {}
                     await self._execute_current_action()
 
-    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+    async def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         if event.data_table.id == "services_table" and event.row_key is not None:
             value = event.row_key.value
             if value != "Sin servicios activos detectados":
@@ -573,6 +692,11 @@ class SysAdminApp(App):
             value = event.row_key.value
             if str(value).isdigit():
                 self.selected_process_pid = int(str(value))
+        elif event.data_table.id == "container_images_table":
+            repository, tag, image_id, _ = event.data_table.get_row(event.row_key)
+            image = f"{repository}:{tag}" if "<none>" not in (repository, tag) else image_id
+            self.state = "form"
+            await self._show_form("run_image", image=image)
 
     async def _terminate_selected_process(self) -> None:
         if not self.current_module or self.current_module.name != "performance":

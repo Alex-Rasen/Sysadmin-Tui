@@ -40,16 +40,19 @@ class BaseModule(abc.ABC):
             raise NotImplementedError(f"Handler para accion '{action_name}' no implementado")
         # Convertir parametros de lista a diccionario simple
         kwargs = self._parse_params(params, action.get("params", {}))
+        sensitive = action.get("sensitive_params", ())
+        audit_params = {key: value for key, value in kwargs.items() if key not in sensitive}
         # Registrar auditoria
         start = __import__("time").time()
         try:
             result = handler(**kwargs)
             duration_ms = int((__import__("time").time() - start) * 1000)
-            self.logger.log("execute", self.name, action_name, kwargs, "success", duration_ms)
+            self.logger.log("execute", self.name, action_name, audit_params, "success", duration_ms)
             return result
         except Exception as e:
             duration_ms = int((__import__("time").time() - start) * 1000)
-            self.logger.log("execute", self.name, action_name, kwargs, f"error: {e}", duration_ms)
+            error = "error" if sensitive else f"error: {e}"
+            self.logger.log("execute", self.name, action_name, audit_params, error, duration_ms)
             raise
 
     def _parse_params(self, params: List[str], param_spec: Dict[str, Any]) -> Dict[str, Any]:
@@ -80,7 +83,7 @@ class BaseModule(abc.ABC):
                 i += 1
         return result
 
-    def run_command(self, command: str, use_sudo: bool = False) -> Tuple[int, str, str]:
+    def run_command(self, command: str | list[str], use_sudo: bool = False) -> Tuple[int, str, str]:
         """Conveniencia para ejecutar comandos."""
         return self.executor.run(command, use_sudo)
 
