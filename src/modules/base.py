@@ -93,6 +93,7 @@ class BaseModule(abc.ABC):
         sudo_password: str | None = None,
         environment: dict[str, str] | None = None,
         input_text: str | None = None,
+        timeout: int | None = None,
     ) -> Tuple[int, str, str]:
         """Conveniencia para ejecutar comandos."""
         if view_output is not None:
@@ -106,10 +107,10 @@ class BaseModule(abc.ABC):
             if not isinstance(command, list):
                 raise TypeError("La salida interactiva requiere una lista de argumentos.")
             return self.executor.run_with_terminal_output(command, use_sudo, on_terminal_line)
-        if input_text is not None:
+        if input_text is not None or timeout is not None:
             return self.executor.run(
                 command, use_sudo, input_text=input_text, combine_output=combine_output,
-                interactive=interactive, sudo_user=sudo_user,
+                interactive=interactive, sudo_user=sudo_user, timeout=timeout,
             )
         if combine_output or interactive or sudo_user is not None:
             return self.executor.run(

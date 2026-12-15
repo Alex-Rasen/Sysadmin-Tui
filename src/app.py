@@ -30,7 +30,7 @@ from src.modules.base import ModuleRegistry, BaseModule
 from src.modules.form_choices import (
     EDITABLE_CHOICES, MULTIPLE_CHOICES, PATH_FIELDS, choice_label, load_choices,
 )
-from src.ui.screens import ConfirmSiteDeletion, PackageOperationScreen, PathPicker
+from src.ui.screens import ConfirmSiteDeletion, NetworkDiagnosticScreen, PackageOperationScreen, PathPicker
 from src.utils.system import list_active_services
 
 
@@ -848,6 +848,11 @@ class SysAdminApp(App):
                 PackageOperationScreen(self.current_module, self.current_action, params),
                 self._show_package_results,
             )
+            return
+        if self.current_module.name == "network" and self.current_action == "diagnose_interface":
+            self.push_screen(NetworkDiagnosticScreen(
+                self.current_module, params["interface"], params.get("dominio", ""),
+            ))
             return
         if self.current_module.name == "web_services":
             if self.current_action == "site_edit":

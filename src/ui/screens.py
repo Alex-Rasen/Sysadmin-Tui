@@ -14,6 +14,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Static, Button, DirectoryTree, Input, ProgressBar, RichLog
 
 from src.executor import SudoPasswordRequired
+from src.modules.network_diagnostics import InterfaceReport
 
 
 class AptOutput(Message):
@@ -215,6 +216,107 @@ class PathPicker(ModalScreen[str | None]):
 
     def action_cancel_picker(self) -> None:
         self.dismiss(None)
+
+
+class NetworkDiagnosticScreen(ModalScreen[None]):
+    DEFAULT_CSS = """
+    NetworkDiagnosticScreen { align: center middle; }
+    NetworkDiagnosticScreen > Vertical {
+        width: 94%;
+        height: 90%;
+        border: round $primary;
+        background: $surface;
+        padding: 0 1;
+    }
+    NetworkDiagnosticScreen RichLog { height: 1fr; }
+    NetworkDiagnosticScreen ItemGrid Button {
+        width: 100%;
+        min-width: 0;
+        text-wrap: wrap;
+    }
+    """
+    BINDINGS = [
+        Binding("escape", "close_diagnostic", "Volver"),
+        Binding("ctrl+q", "close_diagnostic", show=False, priority=True),
+    ]
+
+    def __init__(self, module, interface: str, domain: str = "") -> None:
+        super().__init__()
+        self.module = module
+        self.interface = interface
+        self.domain = domain
+        self.busy = True
+        self.report: InterfaceReport | None = None
+
+    def compose(self):
+        with Vertical():
+            yield Static(f"Diagnóstico de {self.interface}", markup=False)
+            yield Static("Comprobando la interfaz…", id="network_diagnostic_status", markup=False)
+            yield RichLog(wrap=True, id="network_diagnostic_report")
+            with ItemGrid(min_column_width=18, stretch_height=False):
+                repair = Button("Reparar", id="network_diagnostic_repair", variant="warning", compact=True)
+                repair.display = False
+                yield repair
+                yield Button("Volver a comprobar", id="network_diagnostic_retry", disabled=True, compact=True)
+                yield Button("Volver", id="network_diagnostic_close", disabled=True, compact=True)
+
+    def on_mount(self) -> None:
+        self._check()
+
+    def _set_busy(self, status: str) -> None:
+        self.busy = True
+        self.query_one("#network_diagnostic_status", Static).update(status)
+        for button in self.query(Button):
+            button.disabled = True
+
+    @work(description="Diagnosticar interfaz de red")
+    async def _check(self, repair: bool = False) -> None:
+        status = "Diagnóstico completado."
+        if repair and self.report:
+            try:
+                status = await asyncio.to_thread(
+                    self.module.execute_action, "repair_interface",
+                    {"interface": self.interface, "revision": self.report.revision()},
+                )
+            except (OSError, RuntimeError, ValueError) as error:
+                status = f"No se pudo aplicar la reparación. {error}"
+        log = self.query_one("#network_diagnostic_report", RichLog)
+        log.clear()
+        try:
+            self.report = await asyncio.to_thread(self.module.diagnose_interface, self.interface, self.domain)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.report = None
+            status = f"{status} {error}" if repair else "No se completó el diagnóstico."
+            log.write(Text(str(error)))
+        else:
+            log.write(Text(str(self.report)))
+        repair_button = self.query_one("#network_diagnostic_repair", Button)
+        plan = self.report.repair if self.report else None
+        repair_button.display = plan is not None
+        if plan:
+            repair_button.label = plan.label
+            if plan.may_interrupt:
+                log.write(Text("\nLa reparación puede interrumpir brevemente esta interfaz."))
+        self.busy = False
+        self.query_one("#network_diagnostic_status", Static).update(status)
+        for button in self.query(Button):
+            button.disabled = False
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if self.busy:
+            return
+        if event.button.id == "network_diagnostic_close":
+            self.dismiss(None)
+        elif event.button.id == "network_diagnostic_retry":
+            self._set_busy("Comprobando la interfaz…")
+            self._check()
+        elif event.button.id == "network_diagnostic_repair":
+            self._set_busy("Aplicando la reparación…")
+            self._check(repair=True)
+
+    def action_close_diagnostic(self) -> None:
+        if not self.busy:
+            self.dismiss(None)
 
 
 class ConfirmSiteDeletion(ModalScreen[bool]):

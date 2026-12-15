@@ -5,6 +5,7 @@ import shlex
 
 from src.modules.base import BaseModule, ModuleRegistry
 from src.modules.form_choices import VPN_CONFIG_PREFIX, vpn_profiles
+from src.modules.network_diagnostics import InterfaceReport, diagnose
 from src.utils.system import get_ip_addresses, get_routes, get_dns_servers, list_interfaces
 
 
@@ -20,6 +21,15 @@ class Module(BaseModule):
         "ping": {"description": "Hacer ping a un host", "params": {"host": "str"}},
         "traceroute": {"description": "Trazar ruta a un host", "params": {"host": "str"}},
         "network_details": {"description": "Mostrar detalles de interfaces, rutas y DNS", "params": {}},
+        "diagnose_interface": {
+            "description": "Diagnosticar interfaz de red",
+            "params": {"interface": "str", "dominio": "str?"},
+        },
+        "repair_interface": {
+            "description": "Reparar interfaz de red",
+            "params": {"interface": "str"},
+            "show_in_dashboard": False,
+        },
         "interface_info": {"description": "Mostrar informacion detallada de una interfaz", "params": {"interface": "str"}},
         "interface_up": {"description": "Activar un dispositivo de red", "params": {"interface": "str"}},
         "interface_down": {"description": "Desactivar un dispositivo de red", "params": {"interface": "str"}},
@@ -131,6 +141,21 @@ class Module(BaseModule):
     def action_interface_info(self, interface) -> str:
         code, out, err = self.run_command(f"ip -details address show dev {self._q(interface)}")
         return self._format_result(code, out, err)
+
+    def diagnose_interface(self, interface: str, dominio: str = "") -> InterfaceReport:
+        return diagnose(self, interface, dominio)
+
+    def action_diagnose_interface(self, interface: str, dominio: str = "") -> str:
+        return str(self.diagnose_interface(interface, dominio))
+
+    def action_repair_interface(self, interface: str, *, revision: str = "") -> str:
+        report = diagnose(self, interface, probe=False)
+        if report.repair is None or (revision and report.revision() != revision):
+            raise ValueError("El diagnóstico cambió o no hay una reparación disponible. Vuelve a diagnosticar la interfaz.")
+        code, out, err = self.run_command(list(report.repair.command), use_sudo=True, timeout=35)
+        if code:
+            raise RuntimeError((err or out).strip() or f"La reparación terminó con código {code}.")
+        return "Comando de reparación aplicado."
 
     def action_interface_up(self, interface) -> str:
         code, out, err = self.run_command(f"nmcli device connect {self._q(interface)}", use_sudo=True)
